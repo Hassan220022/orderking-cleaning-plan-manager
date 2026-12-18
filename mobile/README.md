@@ -10,6 +10,10 @@ Expo SDK 58 and React Native. The staff app connects to a dedicated Cleaning Pla
 4. Run `npm start` and open the matching Expo client. For native testing, prefer a development build with camera and notification plugins configured. For web QA use `npm run export:web` and serve `dist` from port 5175; make sure the API allows that exact web origin.
 5. Sign in as the assigned cleaning staff account supplied separately. New registrations get staff permissions only and need an admin to assign rooms.
 
+## Navigation appearance
+
+On a compatible iOS 26+ build, the bottom tab background uses Apple's native Liquid Glass via [Expo GlassEffect](https://docs.expo.dev/versions/v58.0.0/sdk/glass-effect/). iOS with Reduce Transparency enabled, unsupported iOS builds, Android, and web use the same tabs over an opaque surface. The effect is limited to navigation; it does not cover the scanner, scrollable content, or forms. Rebuild an existing custom iOS development client to include the new native module. Updating the JavaScript bundle alone does not add a native dependency.
+
 ## Offline QR workflow
 
 - The native `expo-camera` scanner reads a printed room QR. If the app is online, it can look up the room name before confirming; an offline preview does not guess the room. The web QA screen explicitly decodes pixels from a supplied QR image with jsQR; it is not native camera footage. Neither accepts manual check-off.
@@ -32,4 +36,4 @@ npx expo export --platform ios
 npx expo export --platform android
 ```
 
-The tests exercise QR validation, per-account queue persistence, network retry, photo retry without replaying the cleaning, rejection handling, and Cairo dates. A bundle export is not evidence of physical-camera or iPhone runtime verification.
+The tests exercise navigation fallback selection, QR validation, per-account queue persistence, network retry, photo retry without replaying the cleaning, rejection handling, and Cairo dates. A bundle export is not evidence of physical-camera or iPhone runtime verification.

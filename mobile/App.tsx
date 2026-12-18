@@ -20,6 +20,7 @@ import { StatusBar } from 'expo-status-bar';
 import { randomUUID } from 'expo-crypto';
 import * as Network from 'expo-network';
 import { Auth } from './src/Auth';
+import { NavigationSurface } from './src/NavigationSurface';
 import {
   HistoryScreen,
   ProfileScreen,
@@ -670,18 +671,13 @@ function Workspace({
           />
         ) : null}
       </ScrollView>
-      <View
-        accessibilityLabel="Navigation"
-        style={[
-          appStyles.nav,
-          { backgroundColor: p.surface, borderTopColor: p.line },
-        ]}
-      >
+      <NavigationSurface>
         {tabs.map((t) => (
           <Pressable
             key={t.id}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === t.id }}
+            aria-selected={tab === t.id}
             accessibilityLabel={t.label}
             testID={t.test}
             onPress={() => navigate(t.id)}
@@ -695,16 +691,16 @@ function Workspace({
             >
               <Glyph
                 name={t.icon}
-                color={tab === t.id ? p.brand : p.faint}
+                color={tab === t.id ? p.brand : p.ink}
                 size={22}
               />
             </View>
-            <Copy kind="small" color={tab === t.id ? p.brand : p.faint}>
+            <Copy kind="small" color={tab === t.id ? p.brand : p.ink}>
               {t.label}
             </Copy>
           </Pressable>
         ))}
-      </View>
+      </NavigationSurface>
     </>
   );
 }
@@ -790,13 +786,6 @@ export default function App() {
 const appStyles = StyleSheet.create({
   shell: { width: '100%', maxWidth: 470, alignSelf: 'center', flex: 1 },
   header: { borderBottomWidth: 1, paddingHorizontal: 15, paddingVertical: 8 },
-  nav: {
-    flexDirection: 'row',
-    justifyContent: 'space-evenly',
-    borderTopWidth: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-  },
   navTab: {
     flex: 1,
     alignItems: 'center',
