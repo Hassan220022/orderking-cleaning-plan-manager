@@ -35,6 +35,8 @@ async function realtimeFixture(page: Page) {
   let active: WebSocketRoute | undefined;
   let joins = 0;
   let channel = '';
+  let accept = true;
+  let registered: string[] = [];
   await page.routeWebSocket(
     /localhost:4189\/realtime\/v1\/websocket/,
     (socket) => {
@@ -46,7 +48,8 @@ async function realtimeFixture(page: Page) {
           active = socket;
           channel = topic;
           joins++;
-          const filters = payload.config.postgres_changes;
+          const filters = payload.config.postgres_changes as { event: string }[];
+          registered = filters.map(({ event }) => event);
           socket.send(
             JSON.stringify([
               joinRef,
@@ -54,18 +57,18 @@ async function realtimeFixture(page: Page) {
               topic,
               'phx_reply',
               {
-                status: 'ok',
-                response: {
-                  postgres_changes: filters.map((filter: object) => ({
+                status: accept ? 'ok' : 'error',
+                response: accept ? {
+                  postgres_changes: filters.map((filter, index) => ({
                     ...filter,
-                    id: 17,
+                    id: 17 + index,
                   })),
-                },
+                } : { reason: 'Fixture temporarily unavailable' },
               },
             ]),
           );
         }
-        if (event === 'heartbeat') {
+        if (event === 'heartbeat' || event === 'phx_leave') {
           socket.send(
             JSON.stringify([
               joinRef,
@@ -81,8 +84,16 @@ async function realtimeFixture(page: Page) {
   );
   return {
     joins: () => joins,
-    emit() {
+    events: () => registered,
+    allowJoin(next: boolean) { accept = next; },
+    drop() {
       if (!active) throw new Error('Realtime fixture has not joined.');
+      active.close({ code: 1012, reason: 'Fixture restart' });
+    },
+    emit(type: 'INSERT' | 'UPDATE') {
+      if (!active) throw new Error('Realtime fixture has not joined.');
+      const filter = registered.indexOf(type);
+      if (filter === -1) throw new Error('Realtime listener not configured for ' + type);
       active.send(
         JSON.stringify([
           null,
@@ -90,14 +101,14 @@ async function realtimeFixture(page: Page) {
           channel,
           'postgres_changes',
           {
-            ids: [17],
+            ids: [17 + filter],
             data: {
               schema: 'public',
               table: 'scans',
-              type: 'INSERT',
+              type,
               commit_timestamp: '2026-12-17T08:12:00Z',
               columns: [],
-              record: {},
+              record: { room_name: 'Untrusted payload room' },
               errors: null,
             },
           },
@@ -110,7 +121,7 @@ async function fixture(
   page: Page,
   role: 'admin' | 'staff' = 'admin',
   mockRealtime = true,
-  controls: { scansUnauthorized?: boolean } = {},
+  controls: { scansUnauthorized?: boolean; photoAttached?: boolean; newScan?: boolean } = {},
 ) {
   if (mockRealtime) await realtimeFixture(page);
   const me = role === 'admin' ? admin : staff;
@@ -200,7 +211,15 @@ async function fixture(
     if (path === '/scans')
       return controls.scansUnauthorized
         ? respond({ message: 'Token revoked' }, 401)
-        : respond({ items: [initialScan], total: 1, page: 1, limit: 15 });
+        : respond({
+            items: [
+              { ...initialScan, ...(controls.photoAttached ? { photo_signed_url: 'https://proof.example.test/sample.png' } : {}) },
+              ...(controls.newScan ? [{ ...initialScan, id: 'db-found-0000-4000-8000-000000000001', staff_name: 'Server-confirmed cleaner' }] : []),
+            ],
+            total: controls.newScan ? 2 : 1,
+            page: 1,
+            limit: 15,
+          });
     if (path === '/reports/overdue')
       return respond({
         items: [
@@ -236,7 +255,7 @@ async function fixture(
             id: 1,
             scan_id: initialScan.id,
             actor_id: staff.id,
-            action: 'scan_confirmed',
+            action: controls.photoAttached ? 'photo_attached' : 'scan_confirmed',
             room_name: initialRoom.name,
             staff_name: staff.name,
             created_at: initialScan.synced_at,
@@ -261,12 +280,14 @@ async function signIn(page: Page) {
 test('staff account is refused even when the API returns a token', async ({
   page,
 }) => {
-  await fixture(page, 'staff');
+  const realtime = await realtimeFixture(page);
+  await fixture(page, 'staff', false);
   await signIn(page);
   await expect(page.getByRole('alert')).toContainText(
     'This console is for administrators.',
   );
   await expect(page.getByTestId('nav-overview')).toHaveCount(0);
+  expect(realtime.joins()).toBe(0);
 });
 test('overview shows metrics, then creates a room, downloads QR, creates a weekly schedule and regenerates the QR', async ({
   page,
@@ -457,29 +478,72 @@ test('signed-in phone layout has a working visible theme switch and no page over
   ).toBeLessThanOrEqual(390);
 });
 
-test('proof and overview use one realtime connection and refresh filtered evidence', async ({
-  page,
-}) => {
+test('admin INSERT refreshes filtered scans and cues; UPDATE refreshes an open photo and audit without a new-scan cue', async ({ page }) => {
   const realtime = await realtimeFixture(page);
-  const seen = await fixture(page, 'admin', false);
+  const controls = { photoAttached: false, newScan: false };
+  const seen = await fixture(page, 'admin', false, controls);
+  await page.route('https://proof.example.test/sample.png', (route) =>
+    route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/+eoAAAAASUVORK5CYII=', 'base64') }),
+  );
   await signIn(page);
   await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  expect(realtime.events()).toEqual(['INSERT', 'UPDATE']);
   await page.getByTestId('nav-proof').click();
   await expect(page.getByText('Live', { exact: true })).toBeVisible();
   await page.getByTestId('proof-room').selectOption(initialRoom.id);
   await expect(page.getByTestId('proof-row')).toBeVisible();
-  const requestCount = () =>
-    seen.filter(
-      (x) =>
-        x.path === '/scans' &&
-        x.search.includes('room_id=' + initialRoom.id) &&
-        x.method === 'GET',
-    ).length;
-  await expect.poll(requestCount).toBeGreaterThan(0);
-  const before = requestCount();
-  realtime.emit();
-  await expect.poll(requestCount).toBeGreaterThan(before);
+  const count = (path: string) => seen.filter(x =>
+    x.path === path && x.search.includes('room_id=' + initialRoom.id) && x.method === 'GET',
+  ).length;
+
+  await page.getByRole('button', { name: 'View proof' }).click();
+  await expect(page.getByText('No proof photo was attached.')).toBeVisible();
+  const beforePhoto = count('/scans');
+  controls.photoAttached = true;
+  realtime.emit('UPDATE');
+  await expect.poll(() => count('/scans')).toBeGreaterThan(beforePhoto);
+  await expect(page.getByRole('img', { name: 'Private cleaning proof uploaded by staff' })).toBeVisible();
+  await expect(page.getByTestId('new-scan-cue')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+
+  const beforeScan = count('/scans');
+  controls.newScan = true;
+  realtime.emit('INSERT');
+  await expect.poll(() => count('/scans')).toBeGreaterThan(beforeScan);
+  await expect(page.getByText('Server-confirmed cleaner')).toBeVisible();
+  await expect(page.getByTestId('new-scan-cue')).toHaveText('New cleaning scan received');
+  await expect(page.getByText('Untrusted payload room')).toHaveCount(0);
+  await expect(page.getByTestId('new-scan-cue')).toHaveCount(0, { timeout: 5500 });
+
+  controls.photoAttached = false;
+  await page.getByRole('button', { name: 'Audit log' }).click();
+  await expect(page.getByText('scan confirmed')).toBeVisible();
+  const beforeAudit = count('/audit');
+  controls.photoAttached = true;
+  realtime.emit('UPDATE');
+  await expect.poll(() => count('/audit')).toBeGreaterThan(beforeAudit);
+  await expect(page.getByText('photo attached')).toBeVisible();
+  await expect(page.getByTestId('new-scan-cue')).toHaveCount(0);
   expect(realtime.joins()).toBe(1);
+});
+
+test('lost Realtime falls back to manual refresh, then reconnect refreshes without a cue', async ({ page }) => {
+  const realtime = await realtimeFixture(page);
+  const seen = await fixture(page, 'admin', false);
+  await signIn(page);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  const overviewRequests = () => seen.filter(x => x.path === '/dashboard/summary' && x.method === 'GET').length;
+  realtime.allowJoin(false);
+  realtime.drop();
+  await expect(page.getByText('Manual refresh', { exact: true })).toBeVisible();
+  const beforeManual = overviewRequests();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(overviewRequests).toBeGreaterThan(beforeManual);
+  const beforeReconnect = overviewRequests();
+  realtime.allowJoin(true);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible({ timeout: 12000 });
+  await expect.poll(overviewRequests).toBeGreaterThan(beforeReconnect);
+  await expect(page.getByTestId('new-scan-cue')).toHaveCount(0);
 });
 
 test('session expiry while dashboard is open clears protected UI and storage', async ({

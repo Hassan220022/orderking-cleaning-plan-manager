@@ -39,7 +39,7 @@ import {
   formValues,
 } from './ui';
 import { cairoDate, dateLabel, timestamp } from './time';
-import { useLiveScans } from './realtime';
+import { useLiveScans, type ScanRefresh } from './realtime';
 import {
   isStoredSession,
   readSession,
@@ -80,8 +80,17 @@ function App() {
   const [restoreError, setRestoreError] = useState('');
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [liveRevision, setLiveRevision] = useState(0);
-  const onLiveScan = useCallback(() => setLiveRevision((n) => n + 1), []);
-  const live = useLiveScans(session?.token, onLiveScan);
+  const [newScanCue, setNewScanCue] = useState<number>();
+  const onLiveScan = useCallback((reason: ScanRefresh) => {
+    setLiveRevision((n) => n + 1);
+    if (reason === 'insert') setNewScanCue((n) => (n ?? 0) + 1);
+  }, []);
+  const live = useLiveScans(session?.user.role === 'admin' ? session.token : undefined, onLiveScan);
+  useEffect(() => {
+    if (newScanCue === undefined) return;
+    const timer = window.setTimeout(() => setNewScanCue(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [newScanCue]);
   const [page, setPage] = useState<Page>(validPage);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [theme, setTheme] = useState<Theme>(() => {
@@ -109,6 +118,7 @@ function App() {
   const clearSession = useCallback(() => {
     saveSession();
     setSession(undefined);
+    setNewScanCue(undefined);
     setRestore(undefined);
     setRestoreError('');
   }, []);
@@ -286,6 +296,11 @@ function App() {
               </div>
             </header>
             <div className="mx-auto max-w-[1570px] px-[30px] pb-7 pt-[33px] max-[960px]:px-5 max-[960px]:py-6 max-[720px]:px-3 max-[720px]:py-[17px]">
+              {newScanCue !== undefined && (
+                <div className="mb-4" role="status" data-testid="new-scan-cue">
+                  <Badge label="New cleaning scan received" tone="good" />
+                </div>
+              )}
               {page === 'overview' ? (
                 <Overview {...props} navigate={navigate} />
               ) : page === 'rooms' ? (

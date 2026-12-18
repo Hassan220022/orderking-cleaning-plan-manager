@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   Camera,
@@ -87,7 +87,7 @@ export function ProofPage({
   const [audit, setAudit] = useState<Audit>();
   const [checking, setChecking] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'csv'>();
-  const [selected, setSelected] = useState<Scan>();
+  const [selectedId, setSelectedId] = useState<string>();
   const dateError = filters.from && filters.to && filters.from > filters.to;
   const refetch = () => setRefresh((n) => n + 1);
   const rooms = useData<List<Room>>('/rooms', token, refresh, onUnauthorized);
@@ -118,6 +118,11 @@ export function ProofPage({
   const staffName = (id: string) => staffRows.find((s) => s.id === id)?.name;
   const roomName = (id: string) => roomRows.find((r) => r.id === id)?.name;
   const rows = scans.data ? list(scans.data) : [];
+  const selected = rows.find((scan) => scan.id === selectedId);
+  useEffect(() => {
+    if (selectedId && scans.data && !scans.pending && !selected)
+      setSelectedId(undefined);
+  }, [scans.data, scans.pending, selected, selectedId]);
   const misses = overdue.data ? list(overdue.data) : [];
   const auditRows = events.data ? list(events.data) : [];
   const state = tab === 'scans' ? scans : tab === 'overdue' ? overdue : events;
@@ -126,6 +131,7 @@ export function ProofPage({
   const count = tab === 'scans' ? rows.length : auditRows.length;
   const change = (key: keyof Filters, value: string) => {
     setPage(1);
+    setSelectedId(undefined);
     setFilters((s) => ({ ...s, [key]: value }));
   };
   async function verify() {
@@ -333,6 +339,7 @@ export function ProofPage({
               aria-pressed={tab === key}
               onClick={() => {
                 setTab(key);
+                setSelectedId(undefined);
                 setPage(1);
               }}
             >
@@ -386,7 +393,7 @@ export function ProofPage({
                       <td>
                         <button
                           className="button secondary small"
-                          onClick={() => setSelected(s)}
+                          onClick={() => setSelectedId(s.id)}
                         >
                           {s.photo_signed_url ? (
                             <Camera size={15} />
@@ -469,7 +476,7 @@ export function ProofPage({
                 className="icon-button"
                 aria-label="Previous page"
                 disabled={page === 1 || state.pending}
-                onClick={() => setPage((p) => p - 1)}
+                onClick={() => { setSelectedId(undefined); setPage((p) => p - 1); }}
               >
                 <ChevronLeft size={18} />
               </button>
@@ -480,7 +487,7 @@ export function ProofPage({
                   state.pending ||
                   (total === undefined ? count < LIMIT : page * LIMIT >= total)
                 }
-                onClick={() => setPage((p) => p + 1)}
+                onClick={() => { setSelectedId(undefined); setPage((p) => p + 1); }}
               >
                 <ChevronRight size={18} />
               </button>
@@ -492,7 +499,7 @@ export function ProofPage({
         <Modal
           title="Scan evidence"
           caption={selected.room_name ?? roomName(selected.room_id) ?? 'Room'}
-          close={() => setSelected(undefined)}
+          close={() => setSelectedId(undefined)}
         >
           <div className="evidence-detail">
             <p>
