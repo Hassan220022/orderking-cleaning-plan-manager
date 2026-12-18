@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { ApiError, isRetryable, resolveRoomIdentity, syncOutcome } from '../src/api';
+import { ApiError, isConflict, isRetryable, resolveRoomIdentity, syncOutcome } from '../src/api';
 import { cleanRoom, dayKey, parseQR } from '../src/domain';
 import { applyQueueChange, type KV, pendingStore, syncPending, updateReceipt } from '../src/queue';
 
@@ -46,26 +46,110 @@ test('pending scans are account-scoped, durable, and idempotently overwritten', 
 test('request transport error retains the full queue with original UUID and timestamp', async () => {
   const store = pendingStore(mem(), 'staff');
   await store.save({ input: data });
-  const expected = new ApiError(0, 'No connection');
   const snapshot = await store.list();
+  assert.deepEqual(
+    await syncPending(
+      store,
+      {
+        sync: async () => {
+          throw new ApiError(0, 'No connection');
+        },
+        photo: async () => {},
+        outcome: syncOutcome,
+        retryable: isRetryable,
+        failure: String,
+      },
+      snapshot,
+    ),
+    { synced: 0, rejected: 0, waiting: 1 },
+  );
+  assert.deepEqual(await store.list(), [{ input: data }]);
+});
+test('a non-retryable batch failure still aborts the sync', async () => {
+  const store = pendingStore(mem(), 'staff');
+  await store.save({ input: data });
   await assert.rejects(
     () =>
       syncPending(
         store,
         {
           sync: async () => {
-            throw expected;
+            throw new ApiError(400, 'Bad request');
           },
           photo: async () => {},
           outcome: syncOutcome,
           retryable: isRetryable,
           failure: String,
         },
-        snapshot,
+        [{ input: data }],
       ),
-    expected,
+    ApiError,
   );
   assert.deepEqual(await store.list(), [{ input: data }]);
+});
+test('a dropped later batch never cancels an accepted earlier batch or its proof upload', async () => {
+  const store = pendingStore(mem(), 'staff');
+  const first = { input: data, photo };
+  const later = Array.from({ length: 20 }, (_, i) => ({
+    input: { ...data, scan_id: `660e8400-e29b-41d4-a716-44665544${String(i).padStart(4, '0')}` },
+  }));
+  await store.save(first);
+  for (const item of later) await store.save(item);
+  const snapshot = [first, ...later];
+  let batches = 0;
+  const uploaded: string[] = [];
+  const result = await syncPending(
+    store,
+    {
+      sync: async (items) => {
+        batches++;
+        assert.ok(items.length <= 20, 'server batch cap');
+        if (batches === 2) throw new ApiError(0, 'Connection dropped');
+        return {
+          items: items.map((item) => ({
+            scan_id: item.scan_id,
+            ok: true,
+            scan: { id: item.scan_id },
+          })),
+        };
+      },
+      photo: async (proofId) => {
+        uploaded.push(proofId);
+      },
+      outcome: syncOutcome,
+      retryable: isRetryable,
+      failure: String,
+    },
+    snapshot,
+  );
+  assert.equal(batches, 2);
+  assert.deepEqual(uploaded, [id]);
+  assert.equal(result.synced, 20);
+  assert.equal(result.rejected, 0);
+  assert.equal(result.waiting, 1);
+  assert.deepEqual(await store.list(), later.slice(19));
+});
+test('a proof photo already on the server counts as synced on replay', async () => {
+  const store = pendingStore(mem(), 'staff');
+  await store.save({ input: data, photo, scanSynced: true });
+  const result = await syncPending(
+    store,
+    {
+      sync: async () => {
+        throw new Error('scan phase must not run for a synced scan');
+      },
+      photo: async () => {
+        throw new ApiError(409, 'Photo already uploaded');
+      },
+      outcome: syncOutcome,
+      retryable: isRetryable,
+      isConflict,
+      failure: String,
+    },
+    await store.list(),
+  );
+  assert.deepEqual(result, { synced: 1, rejected: 0, waiting: 0 });
+  assert.deepEqual(await store.list(), []);
 });
 test('capture sync and optional proof retry do not create a second cleaning', async () => {
   const store = pendingStore(mem(), 'staff');

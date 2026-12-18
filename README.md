@@ -23,7 +23,7 @@ flowchart LR
   Realtime -.->|"scans, rooms, cleaning_schedules"| Admin
 ```
 
-The API is the only holder of the Supabase publishable key; no service-role key ships to any client. Every scan is written through one transactional RPC that also appends the audit event.
+The API holds the Supabase publishable key server-side, and no service-role key ships anywhere. The mobile app holds no Supabase key at all and keeps only its API access and refresh tokens. The admin dashboard optionally uses the Supabase publishable key to subscribe to Realtime. Every scan is written through one transactional RPC that also appends the audit event.
 
 ## Project layout
 

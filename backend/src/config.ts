@@ -82,6 +82,8 @@ const schema = z.object({
         'http://localhost:8081',
         'http://127.0.0.1:8081',
         'http://127.0.0.1:8082',
+        'http://localhost:5175',
+        'http://127.0.0.1:5175',
       ].join(','),
     ),
   PASSWORD_RESET_ENABLED: z
@@ -127,9 +129,6 @@ export function keyRole(key: string): string | null {
 export function parseConfig(env: Record<string, string | undefined>): Config {
   const result = schema.parse(env);
   const key = result.SUPABASE_PUBLISHABLE_KEY;
-  if (key.startsWith('sb_secret_')) {
-    throw new Error('A Supabase publishable key is required; secret keys are rejected');
-  }
   const role = keyRole(key);
   if (role === 'service_role') {
     throw new Error('A Supabase service-role key must never be used by this server');

@@ -41,7 +41,7 @@ export const dayPalette: Palette = {
   surface2: '#eff6f4',
   ink: '#122f2c',
   faint: '#557371',
-  muted: '#6c8683',
+  muted: '#5a6e6b',
   line: '#d9e5e4',
   brand: '#115c50',
   brandText: '#ffffff',
@@ -287,7 +287,7 @@ export function Notice({
   return (
     <View
       testID={testID}
-      accessibilityRole="alert"
+      accessibilityRole={tone === 'info' ? 'text' : 'alert'}
       style={[layout.notice, { backgroundColor: bg }]}
     >
       <Glyph name={icon} color={c} size={18} />

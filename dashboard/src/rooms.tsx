@@ -54,13 +54,14 @@ const labelFrequency = (frequency: string, weekday?: number | null) =>
         weekdays: 'Weekdays',
         once: 'One time',
       }[frequency] ?? frequency);
-export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
+export function RoomsPage({ token, onUnauthorized, notify, liveRevision = 0 }: PageProps) {
   const [refresh, setRefresh] = useState(0);
+  const revision = refresh + liveRevision;
   const [filter, setFilter] = useState('');
   const [floor, setFloor] = useState('');
   const [dialog, setDialog] = useState<Dialog>();
-  const rooms = useData<List<Room>>('/rooms', token, refresh, onUnauthorized);
-  const staff = useData<List<Staff>>('/staff', token, refresh, onUnauthorized);
+  const rooms = useData<List<Room>>('/rooms', token, revision, onUnauthorized);
+  const staff = useData<List<Staff>>('/staff', token, revision, onUnauthorized);
   const rows = rooms.data ? list(rooms.data) : [];
   const plans = rows.flatMap((r) => r.schedules ?? []);
   const people = staff.data ? list(staff.data) : [];
@@ -123,9 +124,9 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
               ))}
             </select>
           </div>
-          {rooms.error ? (
+          {rooms.error && !rooms.data ? (
             <Placeholder title="Rooms unavailable" text={rooms.error} error retry={reload} />
-          ) : rooms.pending ? (
+          ) : rooms.pending && !rooms.data ? (
             <Busy />
           ) : local.length === 0 ? (
             <Placeholder
@@ -211,9 +212,9 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
           caption="Assigned people and local Cairo time windows."
           action={<span className="count-pill">{plans.length} schedules</span>}
         >
-          {rooms.error ? (
+          {rooms.error && !rooms.data ? (
             <Placeholder title="Schedules unavailable" text={rooms.error} error retry={reload} />
-          ) : rooms.pending ? (
+          ) : rooms.pending && !rooms.data ? (
             <Busy />
           ) : plans.length === 0 ? (
             <Placeholder

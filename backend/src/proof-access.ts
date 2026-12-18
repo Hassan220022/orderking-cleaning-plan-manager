@@ -24,6 +24,7 @@ export async function mapProofUrls(
   if (!paths.length) return new Map();
 
   const signed = await db.storage.from('cleaning-proofs').createSignedUrls(paths, 300);
+  if (signed.error) console.error('Failed to sign proof URLs', signed.error);
   const urls = new Map<string, string>();
   for (const item of signed.data ?? []) {
     if (item.path && item.signedUrl && !item.error) urls.set(item.path, item.signedUrl);

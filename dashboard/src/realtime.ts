@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export type LiveStatus = 'disabled' | 'connecting' | 'live' | 'unavailable';
 export type ScanRefresh = 'insert' | 'update' | 'reconnected';
@@ -27,10 +27,24 @@ export function useLiveScans(
     token: string;
     status: LiveStatus;
   }>();
+  const tokenRef = useRef(token);
+  const refreshRef = useRef(onRefresh);
+  const setAuthRef = useRef<((next: string) => Promise<unknown>) | undefined>(undefined);
 
+  // Track the latest token and callback without tearing down the socket.
   useEffect(() => {
-    if (!url || !key || !token) return;
-    const config = { url, key, token };
+    tokenRef.current = token;
+    refreshRef.current = onRefresh;
+  });
+
+  const hasToken = Boolean(token);
+
+  // Realtime keeps its identity across mounts of a session: the socket and
+  // channel are built once a token exists, not on every token rotation.
+  useEffect(() => {
+    if (!url || !key || !hasToken) return;
+    const initialToken = tokenRef.current;
+    if (!initialToken) return;
     const name = channelName();
     let closed = false;
     let generation = 0;
@@ -40,10 +54,13 @@ export function useLiveScans(
     let poll: number | undefined;
     let attempts = 0;
     let gap = false;
+    let joined = false;
     let pending: ScanRefresh | undefined;
 
+    const currentToken = () => tokenRef.current ?? initialToken;
+
     function show(next: LiveStatus) {
-      if (!closed) setConnection({ token: config.token, status: next });
+      if (!closed) setConnection({ token: currentToken(), status: next });
     }
 
     function invalidate(reason: ScanRefresh) {
@@ -53,7 +70,7 @@ export function useLiveScans(
         refreshTimer = undefined;
         const next = pending;
         pending = undefined;
-        if (!closed && next) onRefresh(next);
+        if (!closed && next) refreshRef.current(next);
       }, 250);
     }
 
@@ -88,6 +105,7 @@ export function useLiveScans(
     }
 
     function unavailable() {
+      joined = false;
       gap = true;
       show('unavailable');
       startPolling();
@@ -98,6 +116,7 @@ export function useLiveScans(
       if (closed || !navigator.onLine) return;
       const current = ++generation;
       const active = () => !closed && generation === current;
+      joined = false;
       const prior = unsubscribe;
       unsubscribe = undefined;
       if (prior) await prior();
@@ -107,17 +126,18 @@ export function useLiveScans(
       try {
         const { createClient } = await import('@supabase/supabase-js');
         if (!active()) return;
-        const client = createClient(config.url, config.key, {
+        const client = createClient(config().url, config().key, {
           auth: {
             persistSession: false,
             autoRefreshToken: false,
             detectSessionInUrl: false,
           },
         });
-        await client.realtime.setAuth(config.token);
+        await client.realtime.setAuth(currentToken());
         if (!active()) return;
+        const setAuth = (next: string) => client.realtime.setAuth(next);
+        setAuthRef.current = setAuth;
 
-        let joined = false;
         let channel = client.channel(name);
         for (const source of watched) {
           for (const event of source.events) {
@@ -129,7 +149,9 @@ export function useLiveScans(
         }
         unsubscribe = async () => {
           // Each mount owns its own socket, so a retired channel can never
-          // race a remount or a StrictMode cleanup.
+          // race a remount or a StrictMode cleanup. A rotated token is pushed
+          // through setAuth in place instead of rebuilding this client.
+          if (setAuthRef.current === setAuth) setAuthRef.current = undefined;
           await client.realtime.disconnect().catch(() => undefined);
           void client.removeChannel(channel).catch(() => undefined);
         };
@@ -162,7 +184,9 @@ export function useLiveScans(
       void connect(true);
     };
     const becameVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
+      // Only the disconnected states need a catch-up refresh: a live channel
+      // already delivers its own events, so tab return must not re-fetch.
+      if (document.visibilityState === 'visible' && navigator.onLine && !joined) {
         invalidate('reconnected');
       }
     };
@@ -176,14 +200,32 @@ export function useLiveScans(
       closed = true;
       cancelRetry();
       stopPolling();
+      setAuthRef.current = undefined;
       window.removeEventListener('offline', becameOffline);
       window.removeEventListener('online', becameOnline);
       document.removeEventListener('visibilitychange', becameVisible);
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       void unsubscribe?.();
     };
-  }, [token, onRefresh]);
+  }, [hasToken]);
+
+  // Silent token rotation: push the fresh JWT into the existing socket and
+  // mirror it onto the reported status so consumers keep reading 'live'.
+  useEffect(() => {
+    if (!token) return;
+    const setAuth = setAuthRef.current;
+    if (!setAuth) return;
+    void Promise.resolve(setAuth(token))
+      .catch(() => undefined)
+      .then(() => {
+        setConnection((c) => (c && c.token !== token ? { token, status: c.status } : c));
+      });
+  }, [token]);
 
   if (!url || !key || !token) return 'disabled';
   return connection?.token === token ? connection.status : 'connecting';
+}
+
+function config() {
+  return { url: url ?? '', key: key ?? '' };
 }

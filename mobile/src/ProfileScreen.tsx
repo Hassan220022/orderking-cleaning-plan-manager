@@ -71,7 +71,7 @@ export function ProfileScreen({
               value={reminders}
               disabled={setting}
               onValueChange={onReminders}
-              trackColor={{ true: p.brand }}
+              trackColor={{ true: p.brand, false: p.line }}
             />
           </View>
           {error ? <Notice message={error} tone="bad" /> : null}

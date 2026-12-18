@@ -440,25 +440,40 @@ test('PGRST103 out-of-range pages return an empty page for scans and audit', asy
     options: { global: { headers: { Authorization: string } } },
   ) => {
     const isAdmin = options.global.headers.Authorization === 'Bearer admin';
-    const builder = {
-      select: () => builder,
-      eq: () => builder,
-      order: () => builder,
-      gt: () => builder,
-      gte: () => builder,
-      lt: () => builder,
-      range: () => builder,
-      maybeSingle: async () => ({
-        data: { name: 'Admin', role: isAdmin ? 'admin' : 'staff' },
-        error: null,
-      }),
-      // biome-ignore lint/suspicious/noThenProperty: the fake PostgREST builder must be awaitable like the real client
-      then: (resolve: (value: unknown) => void) =>
-        Promise.resolve({
-          data: null,
-          error: { code: 'PGRST103', status: 416, message: 'Requested range not satisfiable' },
-          count: null,
-        }).then(resolve),
+    const makeBuilder = () => {
+      let headCount = false;
+      const builder = {
+        select: (_columns?: unknown, opts?: { head?: boolean; count?: string }) => {
+          if (opts?.head && opts.count === 'exact') headCount = true;
+          return builder;
+        },
+        eq: () => builder,
+        order: () => builder,
+        gt: () => builder,
+        gte: () => builder,
+        lt: () => builder,
+        range: () => builder,
+        maybeSingle: async () => ({
+          data: { name: 'Admin', role: isAdmin ? 'admin' : 'staff' },
+          error: null,
+        }),
+        // biome-ignore lint/suspicious/noThenProperty: the fake PostgREST builder must be awaitable like the real client
+        then: (resolve: (value: unknown) => void) =>
+          Promise.resolve(
+            headCount
+              ? { data: null, error: null, count: 9 }
+              : {
+                  data: null,
+                  error: {
+                    code: 'PGRST103',
+                    status: 416,
+                    message: 'Requested range not satisfiable',
+                  },
+                  count: null,
+                },
+          ).then(resolve),
+      };
+      return builder;
     };
     return {
       auth: {
@@ -473,7 +488,7 @@ test('PGRST103 out-of-range pages return an empty page for scans and audit', asy
           },
         }),
       },
-      from: () => builder,
+      from: () => makeBuilder(),
     };
   }) as unknown as typeof createClient;
   const app = await createApp(parseConfig(env), makeClient);
@@ -482,8 +497,56 @@ test('PGRST103 out-of-range pages return an empty page for scans and audit', asy
     for (const url of ['/scans?page=99&limit=25', '/audit?page=99&limit=25']) {
       const response = await app.inject({ url, headers });
       assert.equal(response.statusCode, 200, url);
-      assert.deepEqual(response.json(), { items: [], total: 0, page: 99, limit: 25 });
+      assert.deepEqual(response.json(), { items: [], total: 9, page: 99, limit: 25 });
     }
+    for (const url of ['/scans?page=1&limit=25', '/audit?page=1&limit=25']) {
+      const response = await app.inject({ url, headers });
+      assert.equal(response.statusCode, 200, url);
+      assert.deepEqual(response.json(), { items: [], total: 0, page: 1, limit: 25 });
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('reset-password signs out the local recovery session when updateUser fails', async () => {
+  const opts = parseConfig({ ...env, PASSWORD_RESET_ENABLED: 'true' });
+  const calls: unknown[] = [];
+  const makeClient = (() => ({
+    auth: {
+      verifyOtp: async () => ({
+        data: {
+          session: { access_token: 'private-auth-token' },
+          user: { email: 'cleaner@cleaning.example' },
+        },
+        error: null,
+      }),
+      updateUser: async (args: unknown) => {
+        calls.push(['updateUser', args]);
+        return { error: { status: 422, message: 'weak password' } };
+      },
+      signOut: async (args: unknown) => {
+        calls.push(['signOut', args]);
+        return { error: null };
+      },
+    },
+  })) as unknown as typeof createClient;
+  const app = await createApp(opts, makeClient);
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/reset-password',
+      payload: {
+        email: 'cleaner@cleaning.example',
+        code: '123456',
+        password: 'change-me-in-test',
+      },
+    });
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(calls, [
+      ['updateUser', { password: 'change-me-in-test' }],
+      ['signOut', { scope: 'local' }],
+    ]);
   } finally {
     await app.close();
   }

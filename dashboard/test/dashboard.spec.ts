@@ -86,7 +86,9 @@ async function realtimeFixture(page: Page) {
     },
     emit(type: 'INSERT' | 'UPDATE', table = 'scans') {
       if (!active) throw new Error('Realtime fixture has not joined.');
-      const filter = registered.findIndex((entry) => entry.event === type && entry.table === table);
+      const filter = registered.findIndex(
+        (entry) => entry.table === table && (entry.event === type || entry.event === '*'),
+      );
       if (filter === -1) throw new Error(`Realtime listener not configured for ${table} ${type}`);
       active.send(
         JSON.stringify([
@@ -437,13 +439,20 @@ test('reload verifies a tab-scoped session and an unauthorized API clears it', a
   expect(await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY)).toBeNull();
 });
 
-test('invalid and expired stored sessions do not reveal protected pages', async ({ page }) => {
+test('invalid and expired stored sessions without a refresh token do not reveal protected pages', async ({
+  page,
+}) => {
   const seen = await fixture(page);
   await page.goto('/');
   for (const value of [
     '{unparseable',
     JSON.stringify({ token: 'synthetic-fixture-jwt', expires: 'tomorrow' }),
     JSON.stringify({ token: 'synthetic-fixture-jwt', expires: 1 }),
+    JSON.stringify({
+      token: 'synthetic-fixture-jwt',
+      expires: 1,
+      refresh: '   ',
+    }),
   ]) {
     await page.evaluate(
       ([key, invalid]) => sessionStorage.setItem(key, invalid),
@@ -456,6 +465,36 @@ test('invalid and expired stored sessions do not reveal protected pages', async 
       .toBeNull();
   }
   expect(seen.some((x) => x.path === '/auth/me')).toBe(false);
+  expect(seen.some((x) => x.path === '/auth/refresh')).toBe(false);
+});
+
+test('an expired stored session with a refresh token is refreshed and restores the dashboard', async ({
+  page,
+}) => {
+  const seen = await fixture(page);
+  await page.goto('/');
+  await expect(page.getByTestId('admin-login')).toBeVisible();
+  await page.evaluate(
+    ([key, value]) => sessionStorage.setItem(key, value),
+    [
+      SESSION_KEY,
+      JSON.stringify({
+        token: 'synthetic-fixture-jwt',
+        expires: 1,
+        refresh: 'synthetic-fixture-refresh',
+      }),
+    ],
+  );
+  await page.reload();
+  await expect(page.getByTestId('nav-overview')).toBeVisible();
+  await expect(page.getByText('Confirmed late', { exact: true })).toBeVisible();
+  expect(seen.some((x) => x.path === '/auth/refresh' && x.method === 'POST')).toBe(true);
+  const stored = await page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? '{}'),
+    SESSION_KEY,
+  );
+  expect(stored.token).toBe('synthetic-fixture-jwt-2');
+  expect(stored.refresh).toBe('synthetic-fixture-refresh-2');
 });
 
 test('signed-in phone layout has a working visible theme switch and no page overflow', async ({
@@ -669,4 +708,37 @@ test('an empty page beyond the last scan shows the empty state instead of an err
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(page.getByText('No scans found')).toBeVisible();
   await expect(page.getByText('Page 2')).toBeVisible();
+});
+
+test('a rooms Realtime invalidation refetches the rooms and schedules page', async ({ page }) => {
+  const realtime = await realtimeFixture(page);
+  const seen = await fixture(page, 'admin', false);
+  await signIn(page);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await page.getByTestId('nav-rooms').click();
+  await expect(page.getByText('Linen room', { exact: true })).toBeVisible();
+  const roomLoads = () => seen.filter((x) => x.path === '/rooms' && x.method === 'GET').length;
+  const staffLoads = () => seen.filter((x) => x.path === '/staff' && x.method === 'GET').length;
+  const beforeRooms = roomLoads();
+  const beforeStaff = staffLoads();
+  realtime.emit('UPDATE', 'rooms');
+  await expect.poll(roomLoads).toBeGreaterThan(beforeRooms);
+  await expect.poll(staffLoads).toBeGreaterThan(beforeStaff);
+  expect(realtime.joins()).toBe(1);
+});
+
+test('a background refetch failure keeps the previous data on screen', async ({ page }) => {
+  const controls = { summaryDown: false };
+  const seen = await fixture(page, 'admin', true, controls);
+  await signIn(page);
+  await expect(page.getByText('Confirmed late', { exact: true })).toBeVisible();
+  const loads = () =>
+    seen.filter((x) => x.path === '/dashboard/summary' && x.method === 'GET').length;
+  const before = loads();
+  controls.summaryDown = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(loads).toBeGreaterThan(before);
+  await expect(page.getByText('Metrics unavailable')).toHaveCount(0);
+  await expect(page.getByText('Confirmed late', { exact: true })).toBeVisible();
+  await expect(page.getByText('Staff assigned today')).toBeVisible();
 });

@@ -119,6 +119,7 @@ export function registerAuthRoutes(app: FastifyInstance, config: Config, auth: A
       throw new HttpError(503, 'Password reset is temporarily unavailable.');
     }
     if (changed.error) {
+      await authClient.signOut({ scope: 'local' }).catch(() => undefined);
       throw new HttpError(
         400,
         'Password could not be changed. Request a fresh code and choose another password.',

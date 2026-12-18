@@ -1,6 +1,6 @@
 import { type BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import jsQR from 'jsqr';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Box, Button, Copy, Glyph, Notice, usePalette } from './ui';
 
@@ -79,11 +79,14 @@ function WebScanner({ onRead }: { onRead: (raw: string) => void }) {
     </Box>
   );
 }
-function NativeScanner({ onRead }: { onRead: (raw: string) => void }) {
+function NativeScanner({ onRead, active }: { onRead: (raw: string) => void; active: boolean }) {
   const p = usePalette();
   const [permission, request] = useCameraPermissions();
   const [error, setError] = useState('');
   const accepted = useRef(false);
+  useEffect(() => {
+    if (!active) accepted.current = false;
+  }, [active]);
   if (!permission?.granted)
     return (
       <Box>
@@ -111,20 +114,24 @@ function NativeScanner({ onRead }: { onRead: (raw: string) => void }) {
   return (
     <Box style={{ padding: 7 }}>
       <View style={scan.camera}>
-        <CameraView
-          style={StyleSheet.absoluteFill}
-          facing="back"
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={(x: BarcodeScanningResult) => {
-            if (!accepted.current) {
-              accepted.current = true;
-              onRead(x.data);
+        {active ? (
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={(x: BarcodeScanningResult) => {
+              if (!accepted.current) {
+                accepted.current = true;
+                onRead(x.data);
+              }
+            }}
+            onMountError={() =>
+              setError('The camera could not start. Close any other camera app and try again.')
             }
-          }}
-          onMountError={() =>
-            setError('The camera could not start. Close any other camera app and try again.')
-          }
-        />
+          />
+        ) : (
+          <View style={scan.cameraIdle} />
+        )}
         <View pointerEvents="none" style={scan.overlay}>
           <View style={scan.frame} />
         </View>
@@ -139,7 +146,7 @@ function NativeScanner({ onRead }: { onRead: (raw: string) => void }) {
     </Box>
   );
 }
-export function Scanner(props: { onRead: (raw: string) => void }) {
+export function Scanner(props: { onRead: (raw: string) => void; active: boolean }) {
   return Platform.OS === 'web' ? <WebScanner {...props} /> : <NativeScanner {...props} />;
 }
 const scan = StyleSheet.create({
@@ -151,6 +158,7 @@ const scan = StyleSheet.create({
     justifyContent: 'center',
   },
   camera: { height: 272, borderRadius: 13, overflow: 'hidden', backgroundColor: '#092723' },
+  cameraIdle: { flex: 1 },
   overlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   frame: { width: 175, height: 175, borderWidth: 3, borderColor: '#cbef8e', borderRadius: 22 },
 });

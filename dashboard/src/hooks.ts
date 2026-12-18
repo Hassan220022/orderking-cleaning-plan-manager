@@ -28,10 +28,11 @@ export function useData<T>(
           onUnauthorized();
           return;
         }
-        setState({
+        setState((s) => ({
+          data: s.data,
           pending: false,
           error: e instanceof Error ? e.message : 'Could not load data.',
-        });
+        }));
       });
     return () => abort.abort();
   }, [path, token, refresh, onUnauthorized, enabled]);

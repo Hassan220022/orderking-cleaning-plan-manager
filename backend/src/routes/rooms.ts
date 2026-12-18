@@ -29,18 +29,14 @@ export function registerRoomRoutes(app: FastifyInstance, auth: AuthService) {
     const { db } = await auth.requireAuth(req, 'admin');
     const { data, error } = await db
       .from('rooms')
-      .insert({ name: b.name, floor: b.floor })
+      .insert({
+        name: b.name,
+        floor: b.floor,
+        ...(b.is_active === undefined ? {} : { is_active: b.is_active }),
+      })
       .select()
       .single();
     dbError(error);
-    if (b.is_active === false && data) {
-      const changed = await db.rpc('update_cleaning_room', {
-        p_id: data.id,
-        p_active: false,
-      });
-      dbError(changed.error);
-      return reply.code(201).send(row(first(changed.data)));
-    }
     return reply.code(201).send(row(data));
   });
 

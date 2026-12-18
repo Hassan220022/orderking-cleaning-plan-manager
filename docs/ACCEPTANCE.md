@@ -11,7 +11,7 @@ Use a dedicated Cleaning Plan Manager test environment and the seeded demo fixtu
 
 | Gate | What to exercise | Pass evidence |
 |---|---|---|
-| Auth | Register a staff user, log in, view profile, sign out; expire the session; request password reset | Staff-only default role, secured native session, expiry returns to login; actual mailbox delivery and native deep link verified separately from endpoint response |
+| Auth | Register a staff user, log in, view profile, sign out; expire the session; request password reset | Staff-only default role, secured native session, expiry returns to login; actual mailbox delivery and in-app one-time recovery code verified separately from endpoint response |
 | Staff rooms | Load today's assignments, search by name, filter floor and status, pull to refresh | Name/floor/window shown; due/done/overdue respond correctly, and unassigned rooms stay hidden |
 | QR required | Display an admin-generated QR; scan with mobile camera; reject invalid/retired QR; never use a manual completion shortcut | Valid QR resolves its assigned room; checklist/photo are optional; successful submission has a server-confirmed scan ID |
 | Offline | Load app while signed in and online; actually disable network; scan assigned-room QR; close and reopen app while still offline | Same client UUID and capture timestamp survive app restart; pending badge persists; no confirmed status yet |

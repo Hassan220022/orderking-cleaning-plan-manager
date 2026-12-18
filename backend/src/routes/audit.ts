@@ -28,7 +28,20 @@ export function registerAuditRoutes(app: FastifyInstance, auth: AuthService) {
     const result = await query;
     // A page past the last audit row is empty rather than a provider error.
     if (isRangeUnsatisfiable(result.error)) {
-      return { items: [], total: 0, page: q.page, limit: q.limit };
+      if (q.page <= 1) {
+        return { items: [], total: 0, page: q.page, limit: q.limit };
+      }
+      let countQuery = db
+        .from('audit_log')
+        .select('id,scan:scans!inner(room_id,user_id)', { head: true, count: 'exact' });
+      if (q.from) countQuery = countQuery.gte('created_at', cairoBoundary(q.from));
+      if (q.to) countQuery = countQuery.lt('created_at', cairoBoundary(plusDay(q.to, 1)));
+      if (q.room_id) countQuery = countQuery.eq('scan.room_id', q.room_id);
+      if (q.user_id ?? q.staff_id) {
+        countQuery = countQuery.eq('scan.user_id', q.user_id ?? q.staff_id);
+      }
+      const counted = await countQuery;
+      return { items: [], total: counted.count ?? 0, page: q.page, limit: q.limit };
     }
     dbError(result.error);
     const items = rows(result.data).map(({ scan, actor, ...entry }) => {

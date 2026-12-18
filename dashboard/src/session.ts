@@ -17,9 +17,12 @@ export function isStoredSession(value: unknown): value is StoredSession {
     token.trim().length > 0 &&
     token.length <= 16_384 &&
     Number.isSafeInteger(expires) &&
-    (expires ?? 0) > Date.now() / 1000 &&
     (refresh === undefined || validRefreshToken(refresh))
   );
+}
+
+export function isExpired(session: Pick<StoredSession, 'expires'>): boolean {
+  return session.expires <= Date.now() / 1000;
 }
 
 export function readSession(): StoredSession | undefined {
@@ -64,7 +67,7 @@ export function storedFromAuth(data: AuthResponse): StoredSession {
     expires: data.expires_at,
     ...(validRefreshToken(data.refresh_token) ? { refresh: data.refresh_token } : {}),
   };
-  if (!isStoredSession(stored)) {
+  if (!isStoredSession(stored) || isExpired(stored)) {
     throw new Error('Sign-in did not return a valid, unexpired session.');
   }
   return { token: stored.token, expires: stored.expires, refresh: stored.refresh };

@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Auth } from './src/Auth';
-import { ApiError, api, failure, isRetryable, now, syncOutcome } from './src/api';
+import { ApiError, api, failure, isConflict, isRetryable, now, syncOutcome } from './src/api';
 import {
   type Pending,
   type Photo,
@@ -55,6 +55,12 @@ import type { WorkspaceTab } from './src/workspaceTabs';
 
 const themeKey = 'cleanplan:v1:theme';
 const SESSION_EXPIRED = 'Your session expired. Sign in again to sync saved scans.';
+const BOOT_EXPIRED = 'Your session expired. Please sign in again.';
+const REFRESH_RETRY_MS = 30_000;
+const REFRESH_LEAD_MS = 60_000;
+
+/** 'fresh' = a usable session is in hand, 'signed-out' = credentials rejected, 'retry' = transient. */
+type RefreshOutcome = 'fresh' | 'signed-out' | 'retry';
 
 function onlineFrom(x: Network.NetworkState) {
   if (Platform.OS === 'web' && typeof navigator !== 'undefined') return navigator.onLine;
@@ -83,11 +89,13 @@ function Workspace({
   signOut,
   theme,
   onTheme,
+  ensureFreshSession,
 }: {
   session: Session;
   signOut: (reason?: string) => void;
   theme: ThemeMode;
   onTheme: (x: ThemeMode) => void;
+  ensureFreshSession: () => Promise<RefreshOutcome>;
 }) {
   const p = usePalette();
   const [tab, setTab] = useState<WorkspaceTab>('rooms');
@@ -122,7 +130,9 @@ function Workspace({
   const scanIdentity = useRef<{ scan_id: string; scanned_at: string } | null>(null);
   const onlineRef = useRef(online);
   const roomsRef = useRef(rooms);
+  const tabRef = useRef(tab);
   const wasOnline = useRef(online);
+  tabRef.current = tab;
   onlineRef.current = online;
   roomsRef.current = rooms;
   const syncLock = useRef(false);
@@ -236,6 +246,7 @@ function Workspace({
           },
           outcome: (response, id) => syncOutcome(response, id, roomNames),
           retryable: isRetryable,
+          isConflict,
           failure,
           shouldContinue: live,
           onChange: applyChange,
@@ -283,16 +294,22 @@ function Workspace({
     const network = Network.addNetworkStateListener((x) => setOnline(onlineFrom(x)));
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
-      if (!live()) {
-        signOut(SESSION_EXPIRED);
-        return;
-      }
-      // Returning to the app refreshes assignments and retries the offline queue.
-      void Network.getNetworkStateAsync()
-        .then((x) => setOnline(onlineFrom(x)))
-        .catch(() => {});
-      void refreshRooms();
-      void sendPending();
+      void (async () => {
+        // Renew an aging token before anything else; only rejected credentials sign out.
+        const outcome = await ensureFreshSession();
+        if (outcome === 'signed-out') return;
+        const net = await Network.getNetworkStateAsync().catch(() => null);
+        if (net) {
+          const next = onlineFrom(net);
+          onlineRef.current = next;
+          setOnline(next);
+        }
+        if (outcome !== 'fresh' && !live()) return;
+        // Returning to the app refreshes assignments and retries the offline queue.
+        void refreshRooms();
+        if (tabRef.current === 'history') void refreshHistory();
+        void sendPending();
+      })();
     });
     const onWeb = () => {
       if (typeof navigator !== 'undefined') setOnline(navigator.onLine);
@@ -312,15 +329,18 @@ function Workspace({
         window.removeEventListener('offline', onWeb);
       }
     };
-  }, [live, refreshRooms, sendPending, signOut]);
+  }, [live, refreshRooms, refreshHistory, sendPending, ensureFreshSession]);
   useEffect(() => {
-    // Connectivity restored: pull fresh assignments and flush the queue.
+    // Connectivity restored: renew an aging token, pull assignments and flush the queue.
     if (online && !wasOnline.current) {
-      void refreshRooms();
-      void sendPending();
+      void ensureFreshSession().then((outcome) => {
+        if (outcome === 'signed-out') return;
+        void refreshRooms();
+        void sendPending();
+      });
     }
     wasOnline.current = online;
-  }, [online, refreshRooms, sendPending]);
+  }, [online, refreshRooms, sendPending, ensureFreshSession]);
   const hasPending = pending.some((item) => !item.error);
   const hasRejected = pending.some((item) => Boolean(item.error));
   useEffect(() => {
@@ -521,6 +541,7 @@ function Workspace({
         ) : (
           <ScanScreen
             key={scanKey}
+            active={which === 'scan'}
             read={onRead}
             captured={rawToken !== null}
             invalid={invalid}
@@ -637,11 +658,50 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const dark = theme === 'dark' || (theme === 'system' && system === 'dark');
   const p = dark ? nightPalette : dayPalette;
+  const sessionRef = useRef<Session | null>(null);
+  const refreshLock = useRef<Promise<RefreshOutcome> | null>(null);
+  sessionRef.current = session;
   const signOut = useCallback((reason?: string) => {
+    sessionRef.current = null;
     setSession(null);
     setNotice(reason ?? '');
     void saveSession(null).catch(() => {});
   }, []);
+  const ensureFreshSession = useCallback((): Promise<RefreshOutcome> => {
+    const current = sessionRef.current;
+    if (!current) return Promise.resolve('signed-out');
+    if (current.expiresAt - now() > REFRESH_LEAD_MS) return Promise.resolve('fresh');
+    const refreshToken = current.refreshToken;
+    if (!refreshToken) {
+      if (current.expiresAt > now()) return Promise.resolve('fresh');
+      signOut(SESSION_EXPIRED);
+      return Promise.resolve('signed-out');
+    }
+    if (refreshLock.current) return refreshLock.current;
+    const task = (async (): Promise<RefreshOutcome> => {
+      try {
+        const next = await api.refresh(refreshToken);
+        if (!next) {
+          signOut(SESSION_EXPIRED);
+          return 'signed-out';
+        }
+        await saveSession(next);
+        sessionRef.current = next;
+        setSession(next);
+        return 'fresh';
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          signOut(SESSION_EXPIRED);
+          return 'signed-out';
+        }
+        return 'retry';
+      } finally {
+        refreshLock.current = null;
+      }
+    })();
+    refreshLock.current = task;
+    return task;
+  }, [signOut]);
   const onAuth = useCallback(async (s: Session) => {
     await saveSession(s);
     setNotice('');
@@ -654,11 +714,35 @@ export default function App() {
   useEffect(() => {
     let active = true;
     void Promise.all([loadSession(), storage.getItem(themeKey)])
-      .then(([s, x]) => {
+      .then(async ([s, x]) => {
         if (!active) return;
-        if (s && s.expiresAt > now()) setSession(s);
-        else if (s) signOut('Your session expired. Please sign in again.');
         if (x === 'light' || x === 'dark' || x === 'system') setTheme(x);
+        if (!s) return;
+        if (s.expiresAt > now()) {
+          setSession(s);
+          return;
+        }
+        if (!s.refreshToken) {
+          signOut(BOOT_EXPIRED);
+          return;
+        }
+        let next: Session | null;
+        try {
+          next = await api.refresh(s.refreshToken);
+        } catch (error) {
+          if (!active) return;
+          // Offline start: keep the stored session so queued scans stay reachable.
+          if (isRetryable(error)) setSession(s);
+          else signOut(BOOT_EXPIRED);
+          return;
+        }
+        if (!active) return;
+        if (!next) {
+          signOut(BOOT_EXPIRED);
+          return;
+        }
+        await saveSession(next).catch(() => {});
+        if (active) setSession(next);
       })
       .catch(() => {
         if (active) setNotice('Could not restore the saved session. Please sign in.');
@@ -671,45 +755,43 @@ export default function App() {
     };
   }, [signOut]);
   useEffect(() => {
-    // Renew the access token silently before expiry so a shift is not interrupted.
-    const refreshToken = session?.refreshToken;
-    if (!session || !refreshToken) return;
-    const delay = Math.max(0, session.expiresAt - now() - 60_000);
+    // Renew the access token silently before expiry; an unreachable server retries
+    // instead of ending the session, and only rejected credentials sign out.
+    if (!session) return;
     let cancelled = false;
-    const timer = setTimeout(
-      () => {
-        void api
-          .refresh(refreshToken)
-          .then(async (next) => {
-            if (cancelled || !next) return;
-            await saveSession(next);
-            if (!cancelled) setSession(next);
-          })
-          .catch((error: unknown) => {
-            if (cancelled) return;
-            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-              signOut(SESSION_EXPIRED);
-            }
-          });
-      },
-      Math.min(delay, 2_147_000_000),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (ms: number) => {
+      if (cancelled) return;
+      timer = setTimeout(
+        () => {
+          void tick();
+        },
+        Math.max(0, Math.min(ms, 2_147_000_000)),
+      );
+    };
+    const tick = async () => {
+      if (cancelled) return;
+      const lead = session.expiresAt - now() - REFRESH_LEAD_MS;
+      if (lead > 0) {
+        schedule(lead);
+        return;
+      }
+      if (!session.refreshToken) {
+        const remaining = session.expiresAt - now();
+        if (remaining > 0) schedule(remaining + 1_000);
+        else signOut(SESSION_EXPIRED);
+        return;
+      }
+      const outcome = await ensureFreshSession();
+      if (cancelled || outcome !== 'retry') return;
+      schedule(REFRESH_RETRY_MS);
+    };
+    schedule(session.expiresAt - now() - REFRESH_LEAD_MS);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     };
-  }, [session, signOut]);
-  useEffect(() => {
-    if (!session) return;
-    const remaining = session.expiresAt - now();
-    const timer = setTimeout(
-      () => {
-        if (session.expiresAt <= now()) signOut(SESSION_EXPIRED);
-      },
-      Math.max(0, Math.min(remaining, 2_147_000_000)),
-    );
-    return () => clearTimeout(timer);
-  }, [session, signOut]);
+  }, [session, ensureFreshSession, signOut]);
   return (
     <SafeAreaProvider style={{ backgroundColor: p.background }}>
       <PaletteContext.Provider value={p}>
@@ -730,6 +812,7 @@ export default function App() {
               signOut={signOut}
               theme={theme}
               onTheme={onTheme}
+              ensureFreshSession={ensureFreshSession}
             />
           ) : (
             <Auth onAuth={onAuth} notice={notice} />

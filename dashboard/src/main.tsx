@@ -22,14 +22,21 @@ import type { FormEvent, ReactNode } from 'react';
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AuthResponse, List, Miss, Scan, Summary } from './api';
-import { ApiError, api, isUnauthorized, list, query, refreshAccessToken } from './api';
+import { api, isUnauthorized, list, query, refreshAccessToken } from './api';
 import { useData } from './hooks';
 import { OverdueTable, ProofPage } from './proof';
 import { type ScanRefresh, useLiveScans } from './realtime';
 import type { PageProps } from './rooms';
 import { RoomsPage } from './rooms';
 import type { Session } from './session';
-import { isStoredSession, readSession, requireAdmin, saveSession, storedFromAuth } from './session';
+import {
+  isExpired,
+  isStoredSession,
+  readSession,
+  requireAdmin,
+  saveSession,
+  storedFromAuth,
+} from './session';
 import { cairoDate, dateLabel, timestamp } from './time';
 import {
   Badge,
@@ -46,6 +53,8 @@ import {
 import './style.css';
 
 type Page = 'overview' | 'rooms' | 'proof';
+const REFRESH_RETRY_MS = 15_000;
+const REFRESH_RETRIES = 4;
 const layoutClasses = {
   shell: [
     'grid min-h-screen grid-cols-[237px_minmax(0,1fr)]',
@@ -162,26 +171,32 @@ function App() {
     }
     const controller = new AbortController();
     setRestoreError('');
-    void api<unknown>('/auth/me', restore.token, { signal: controller.signal })
-      .then((profile) => {
+    const stored = restore;
+    const expired = isExpired(stored);
+    if (expired && !stored.refresh) {
+      unauthorized();
+      return;
+    }
+    void (async () => {
+      // An expired access token can still be restored when a refresh token
+      // survived the reload: trade it for a fresh session before verifying.
+      let active = stored;
+      if (expired) {
+        const data = await refreshAccessToken(stored.refresh ?? '');
         if (controller.signal.aborted) return;
-        const user = requireAdmin(profile);
-        if (!isStoredSession(restore)) {
-          unauthorized();
-          return;
-        }
-        ready({ ...restore, user });
-        setRestore(undefined);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403))
-          unauthorized();
-        else
-          setRestoreError(
-            error instanceof Error ? error.message : 'Could not verify your session.',
-          );
-      });
+        active = storedFromAuth(data);
+      }
+      const profile = await api<unknown>('/auth/me', active.token, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const user = requireAdmin(profile);
+      ready({ ...active, user });
+      setRestore(undefined);
+    })().catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (isUnauthorized(error)) unauthorized();
+      else
+        setRestoreError(error instanceof Error ? error.message : 'Could not verify your session.');
+    });
     return () => controller.abort();
   }, [restore, restoreAttempt, session, ready, unauthorized]);
   useEffect(() => {
@@ -209,28 +224,36 @@ function App() {
     };
   }, [session, unauthorized]);
   // Silently rotate the access token shortly before it expires so an admin
-  // mid-edit is not signed out. A rejected refresh ends the session.
+  // mid-edit is not signed out. Only a rejected refresh ends the session; a
+  // transient network failure is retried with a bounded backoff.
   useEffect(() => {
     if (!session?.refresh) return;
-    const refreshAt = Math.max(0, session.expires * 1000 - Date.now() - 60_000);
+    const refreshToken = session.refresh;
+    const expiresAt = session.expires * 1000;
+    const refreshAt = Math.max(0, expiresAt - Date.now() - 60_000);
     let cancelled = false;
-    const timer = window.setTimeout(
-      () => {
-        void refreshAccessToken(session.refresh ?? '')
-          .then((data) => {
-            if (cancelled) return;
-            const stored = storedFromAuth(data);
-            ready({ ...stored, user: session.user });
-          })
-          .catch((error: unknown) => {
-            if (!cancelled && isUnauthorized(error)) unauthorized();
-          });
-      },
-      Math.min(refreshAt, 2_147_000_000),
-    );
+    let timer: number | undefined;
+    const attempt = (tries: number) => {
+      void refreshAccessToken(refreshToken)
+        .then((data) => {
+          if (cancelled) return;
+          const stored = storedFromAuth(data);
+          ready({ ...stored, user: session.user });
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          if (isUnauthorized(error)) {
+            unauthorized();
+            return;
+          }
+          if (tries >= REFRESH_RETRIES || expiresAt <= Date.now()) return;
+          timer = window.setTimeout(() => attempt(tries + 1), REFRESH_RETRY_MS);
+        });
+    };
+    timer = window.setTimeout(() => attempt(0), Math.min(refreshAt, 2_147_000_000));
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [session, ready, unauthorized]);
   function navigate(next: Page) {
@@ -553,7 +576,7 @@ function Overview({
           </>
         }
       />
-      {stats.error ? (
+      {stats.error && !stats.data ? (
         <Panel title="Today’s metrics">
           <Placeholder title="Metrics unavailable" text={stats.error} error retry={refreshAll} />
         </Panel>
@@ -568,7 +591,7 @@ function Overview({
                 </span>
               </div>
               <div className="metric-number">
-                {stats.pending ? (
+                {stats.pending && !stats.data ? (
                   <span className="skeleton number" />
                 ) : (
                   (value?.toLocaleString() ?? '—')
@@ -592,9 +615,9 @@ function Overview({
             </div>
           }
         >
-          {scans.error ? (
+          {scans.error && !scans.data ? (
             <Placeholder title="Scans unavailable" text={scans.error} error retry={refreshAll} />
-          ) : scans.pending ? (
+          ) : scans.pending && !scans.data ? (
             <Busy />
           ) : rows.length ? (
             <div className="table-wrap">
@@ -639,14 +662,14 @@ function Overview({
           caption="Rooms needing a follow-up."
           action={<span className="count-pill">{misses.length} open</span>}
         >
-          {overdue.error ? (
+          {overdue.error && !overdue.data ? (
             <Placeholder
               title="Overdue list unavailable"
               text={overdue.error}
               error
               retry={refreshAll}
             />
-          ) : overdue.pending ? (
+          ) : overdue.pending && !overdue.data ? (
             <Busy />
           ) : misses.length ? (
             <OverdueTable entries={misses} />

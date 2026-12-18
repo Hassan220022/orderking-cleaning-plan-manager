@@ -224,6 +224,38 @@ test(
   },
 );
 
+test('cleaning room grants and audit index migration is idempotent', async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    await db.exec(base);
+    for (const file of [
+      '20261217220424_cleaning_plan.sql',
+      '20261218030000_cleaning_room_grants_and_audit_index.sql',
+      '20261218030000_cleaning_room_grants_and_audit_index.sql',
+    ]) {
+      await db.exec(
+        await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8'),
+      );
+    }
+    const indexes = await db.query<{ indexname: string }>(
+      "select indexname from pg_indexes where schemaname='public' and tablename='audit_log' and indexname='audit_created_at_id'",
+    );
+    assert.equal(indexes.rows.length, 1);
+    const privileges = await db.query<{
+      name_ok: boolean;
+      floor_ok: boolean;
+      active_ok: boolean;
+    }>(
+      "select has_column_privilege('authenticated','public.rooms','name','INSERT') as name_ok, " +
+        "has_column_privilege('authenticated','public.rooms','floor','INSERT') as floor_ok, " +
+        "has_column_privilege('authenticated','public.rooms','is_active','INSERT') as active_ok",
+    );
+    assert.deepEqual(privileges.rows[0], { name_ok: true, floor_ok: true, active_ok: true });
+  } finally {
+    await db.close();
+  }
+});
+
 test('realtime publication migration is idempotent and publishes rooms, schedules and scans', async () => {
   const db = new PGlite({ extensions: { pgcrypto } });
   try {

@@ -50,6 +50,7 @@ export interface SyncIO {
     id: string,
   ): { ok: boolean; retry: boolean; error?: string; room?: RoomIdentity };
   retryable(error: unknown): boolean;
+  isConflict?(error: unknown): boolean;
   failure(error: unknown): string;
   shouldContinue?: () => boolean;
   onChange?: (change: QueueChange) => void;
@@ -100,7 +101,15 @@ export async function syncPending(store: QueueStorage, io: SyncIO, snapshot: rea
   for (let i = 0; i < scans.length; i += 20) {
     if (io.shouldContinue?.() === false) return result;
     const batch = scans.slice(i, i + 20);
-    const body = await io.sync(batch.map((p) => p.input));
+    let body: unknown;
+    try {
+      body = await io.sync(batch.map((p) => p.input));
+    } catch (error) {
+      // A dropped batch leaves its scans queued; other batches and photos still run.
+      if (!io.retryable(error)) throw error;
+      result.waiting += batch.length;
+      continue;
+    }
     for (const p of batch) {
       const state = io.outcome(body, p.input.scan_id);
       if (!state.ok) {
@@ -133,7 +142,10 @@ export async function syncPending(store: QueueStorage, io: SyncIO, snapshot: rea
       await remove(p.input.scan_id, p.room);
       result.synced++;
     } catch (error) {
-      if (io.retryable(error)) result.waiting++;
+      if (io.isConflict?.(error)) {
+        await remove(p.input.scan_id, p.room);
+        result.synced++;
+      } else if (io.retryable(error)) result.waiting++;
       else {
         await save({
           ...p,

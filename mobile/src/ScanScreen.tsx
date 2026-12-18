@@ -8,6 +8,7 @@ import { Scanner } from './Scanner';
 import { Box, Button, Copy, Glyph, layout, Notice, usePalette } from './ui';
 
 export function ScanScreen({
+  active,
   read,
   captured,
   invalid,
@@ -20,6 +21,7 @@ export function ScanScreen({
   resolving,
   queueReady,
 }: {
+  active: boolean;
   read: (s: string) => void;
   captured: boolean;
   invalid: boolean;
@@ -163,7 +165,7 @@ export function ScanScreen({
           <Button label="Cancel scan" mode="light" disabled={busy} onPress={resetAll} />
         </Box>
       ) : (
-        <Scanner onRead={read} />
+        <Scanner onRead={read} active={active} />
       )}
     </>
   );

@@ -3,4 +3,5 @@ dist/
 .env
 .env.*
 !.env.example
-supabase/seed.rendered.sql
+*.rendered.sql
+*seed-private*.sql

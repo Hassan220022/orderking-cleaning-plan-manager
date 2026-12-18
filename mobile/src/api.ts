@@ -97,6 +97,10 @@ export function isRetryable(error: unknown) {
       error.status >= 500)
   );
 }
+/** The server already holds this resource, so replaying the write is a success. */
+export function isConflict(error: unknown) {
+  return error instanceof ApiError && error.status === 409;
+}
 function parseProfile(data: unknown): Profile | null {
   const v = asRec(data);
   const p = asRec(v.profile ?? v.user ?? data);

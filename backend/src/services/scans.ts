@@ -94,7 +94,16 @@ export async function listScanRows(
   if (q.to) dataQuery = dataQuery.lt('scanned_at', cairoBoundary(plusDay(q.to, 1)));
   const result = await dataQuery;
   if (isRangeUnsatisfiable(result.error)) {
-    return { items: [], total: 0, page: q.page, limit: q.limit };
+    if (q.page <= 1) {
+      return { items: [], total: 0, page: q.page, limit: q.limit };
+    }
+    let countQuery = db.from('scans').select('id', { head: true, count: 'exact' });
+    if (q.room_id) countQuery = countQuery.eq('room_id', q.room_id);
+    if (userId) countQuery = countQuery.eq('user_id', userId);
+    if (q.from) countQuery = countQuery.gte('scanned_at', cairoBoundary(q.from));
+    if (q.to) countQuery = countQuery.lt('scanned_at', cairoBoundary(plusDay(q.to, 1)));
+    const counted = await countQuery;
+    return { items: [], total: counted.count ?? 0, page: q.page, limit: q.limit };
   }
   dbError(result.error);
   const items = rows(result.data);

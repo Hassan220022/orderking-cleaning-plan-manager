@@ -293,9 +293,9 @@ export function ProofPage({ token, onUnauthorized, notify, live, liveRevision = 
             text="The start date cannot be after the end date."
             error
           />
-        ) : state.error ? (
+        ) : state.error && !state.data ? (
           <Placeholder title="Evidence unavailable" text={state.error} error retry={refetch} />
-        ) : state.pending || !state.data ? (
+        ) : state.pending && !state.data ? (
           <Busy />
         ) : tab === 'scans' ? (
           rows.length ? (

@@ -11,14 +11,14 @@ out.parent.mkdir(parents=True,exist_ok=True)
 required=['README.md','backend/package.json','mobile/package.json','dashboard/package.json','backend/README.md','mobile/README.md','dashboard/README.md']
 for item in required:
     if not (root/item).is_file(): raise SystemExit(f"Missing {item}")
-blacklist={'.git','node_modules','dist','web-build','coverage','.expo','playwright-report','test-results','.DS_Store','__pycache__','recordings'}
+blacklist={'.git','.pi','node_modules','dist','web-build','coverage','.expo','playwright-report','test-results','.DS_Store','__pycache__','recordings'}
 files=[]
 for p in root.rglob('*'):
     rel=p.relative_to(root)
     if p==out or p.is_symlink() or not p.is_file(): continue
     if any(x in blacklist or x.startswith(('dist-', 'dist.', 'dist_', '.expo-')) for x in rel.parts): continue
     if any((x=='.env' or x.startswith('.env.')) and x!='.env.example' for x in rel.parts): continue
-    if p.name.startswith('seed.rendered') or p.suffix in {'.pem','.key','.log','.pdf','.webm','.mp4'}: continue
+    if p.name.endswith('.rendered.sql') or 'seed-private' in p.name or p.suffix in {'.pem','.key','.log','.pdf','.webm','.mp4'}: continue
     files.append((p,rel))
 with tempfile.NamedTemporaryFile(dir=out.parent,prefix='.cleaning-plan-',suffix='.zip',delete=False) as f:
     tmp=Path(f.name)
