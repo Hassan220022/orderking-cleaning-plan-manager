@@ -18,6 +18,16 @@ const isoClock = new Intl.DateTimeFormat('en-GB', {
   minute: '2-digit',
   second: '2-digit',
 });
+const proofClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: zone,
+  timeZoneName: 'longOffset',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 export function cairoToday(date = new Date()) {
   return dayFormat.format(date);
 }
@@ -76,6 +86,22 @@ export type ProofRow = {
   checklist: unknown;
   has_photo: boolean;
 };
+function proofInstant(value: string) {
+  // Supabase uses timestamptz. Do not interpret an offset-less string in the
+  // API server's local zone if malformed data reaches an export.
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null;
+  const at = new Date(value);
+  return Number.isFinite(at.getTime()) ? at : null;
+}
+export function formatCairoProofInstant(value: string) {
+  const at = proofInstant(value);
+  if (!at) return 'Unavailable';
+  const local = Object.fromEntries(
+    proofClock.formatToParts(at).map(({ type, value }) => [type, value]),
+  );
+  const offset = local.timeZoneName?.replace(/^GMT/, 'UTC') ?? '';
+  return `${local.year}-${local.month}-${local.day} ${local.hour}:${local.minute} ${offset}`.trim();
+}
 export function proofCsv(rows: ProofRow[]) {
   const headings = [
     'Scan ID',
@@ -93,8 +119,8 @@ export function proofCsv(rows: ProofRow[]) {
         r.id,
         r.room_name,
         r.staff_name,
-        r.scanned_at,
-        r.synced_at,
+        proofInstant(r.scanned_at)?.toISOString() ?? '',
+        proofInstant(r.synced_at)?.toISOString() ?? '',
         JSON.stringify(r.checklist),
         r.has_photo ? 'Yes' : 'No',
       ]),
@@ -136,6 +162,7 @@ export async function proofPdf(
     line('ORDERKING / CLEANING PLAN', 11, bold);
     line('Cleaning proof report', 24, bold);
     line(`${label}  |  ${from} to ${to}  |  ${rows.length} confirmed`, 10);
+    line(`Dates and times: ${zone} (24-hour)`, 10);
     page.drawLine({
       start: { x: 47, y },
       end: { x: 545, y },
@@ -159,9 +186,9 @@ export async function proofPdf(
       heading();
     }
     const item = [
-      `${row.scanned_at.slice(0, 16).replace('T', ' ')} UTC  |  ${row.staff_name}`,
+      `Scanned ${formatCairoProofInstant(row.scanned_at)}  |  ${row.staff_name}`,
       `Scan ${row.id}  |  Proof photo: ${row.has_photo ? 'on file' : 'not supplied'}`,
-      `Synced ${row.synced_at.slice(0, 16).replace('T', ' ')} UTC  |  Checklist: ${JSON.stringify(row.checklist).slice(0, 92)}`,
+      `Synced ${formatCairoProofInstant(row.synced_at)}  |  Checklist: ${JSON.stringify(row.checklist).slice(0, 92)}`,
     ];
     item.forEach((entry, index) => {
       page.drawText(standardText(entry).slice(0, 115), {

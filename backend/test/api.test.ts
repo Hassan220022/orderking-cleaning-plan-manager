@@ -3,7 +3,7 @@ import test from 'node:test';
 import {createApp} from '../src/app.js';
 import {type createClient} from '@supabase/supabase-js';
 import {parseConfig} from '../src/config.js';
-import {cairoBoundary,cairoToday,plusDay,proofCsv,proofPdf} from '../src/reports.js';
+import {cairoBoundary,cairoToday,plusDay,formatCairoProofInstant,proofCsv,proofPdf} from '../src/reports.js';
 
 test('API validation and authentication are consistent, without making provider requests',async()=>{
   const app=await createApp(parseConfig({SUPABASE_URL:'https://cleaning-test.example',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_only_a_fixture',LOG_LEVEL:'silent'}));
@@ -47,4 +47,23 @@ test('Temporary provider transport failures return 503 rather than invalid crede
     const result=await app.inject({method:'POST',url:'/auth/login',payload:{email:'cleaner@cleaning.example',password:'valid-password'}});
     assert.equal(result.statusCode,503);
   } finally {await app.close();}
+});
+
+
+test('proof export resolves Cairo midnight and DST from the instant, while CSV normalizes to UTC', () => {
+  assert.equal(formatCairoProofInstant('2026-12-17T21:59:00Z'), '2026-12-17 23:59 UTC+02:00');
+  assert.equal(formatCairoProofInstant('2026-12-17T22:00:00Z'), '2026-12-18 00:00 UTC+02:00');
+  assert.equal(formatCairoProofInstant('2026-04-23T22:00:00Z'), '2026-04-24 01:00 UTC+03:00');
+  // The same Cairo date and clock time occurs twice when daylight saving ends.
+  assert.equal(formatCairoProofInstant('2026-10-29T20:30:00Z'), '2026-10-29 23:30 UTC+03:00');
+  assert.equal(formatCairoProofInstant('2026-10-29T21:30:00Z'), '2026-10-29 23:30 UTC+02:00');
+  assert.equal(formatCairoProofInstant('2026-12-18T00:00:00+02:00'), '2026-12-18 00:00 UTC+02:00');
+  assert.equal(formatCairoProofInstant('2026-12-18T00:00:00'), 'Unavailable');
+  const csv = proofCsv([{
+    id:'utc-normalized',room_name:'Main Lobby',staff_name:'Mariam',
+    scanned_at:'2026-12-18T00:00:00+02:00',synced_at:'2026-12-18T00:03:00+02:00',
+    checklist:{},has_photo:false,
+  }]);
+  assert.match(csv, /"Scanned at \(UTC\)","Synced at \(UTC\)"/);
+  assert.match(csv, /"2026-12-17T22:00:00.000Z","2026-12-17T22:03:00.000Z"/);
 });
