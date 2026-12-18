@@ -25,9 +25,9 @@ A QR identifies a room; it is not a guarantee that someone was physically presen
 
 See [the verification notes](docs/VERIFICATION.md), [acceptance checklist](docs/ACCEPTANCE.md), and [connected test instructions](tests/README.md). The [API smoke test](scripts/smoke.mjs) is read-only by default; enable mutations only with synthetic test credentials, an unused assigned room, and the dedicated Cleaning Plan environment. Run `bash scripts/package-source.sh` to build a source-only ZIP without credentials or test artifacts.
 
-## Submission checklist
+## English demo recordings
 
-- Provide the GitHub source link or a source ZIP.
-- Add a reviewer-accessible link for the **English walkthrough (4–5 minutes)**: offline QR capture, automatic sync, the same entry in the dashboard, evidence export and one design decision.
-- Add a separate reviewer-accessible link for the **English Strength Showcase (2–3 minutes)**. Pick one area and show the running product.
-- Share synthetic staff and admin credentials privately. Do not include the challenge PDF in the repository or expose live access tokens in recordings.
+1. [Connected walkthrough (4:30)](https://drive.google.com/file/d/1ObxoruxTsa4X7GVPC3W4acN9HjJDB7OB/view?usp=drivesdk): offline QR-image capture, automatic sync, and the same scan in the dashboard proof export.
+2. [Backend Strength Showcase (2:30)](https://drive.google.com/file/d/1eDoMs74QKFxPFgm9YlGPSu7hg-Ya9BKF/view?usp=drivesdk): replay handling, scoped proof exports, and audit verification.
+
+The recordings show the connected browser run. They do not demonstrate a physical phone's camera or airplane mode. Synthetic staff and admin credentials are shared separately with authorized reviewers.
