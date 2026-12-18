@@ -1,6 +1,6 @@
 # Cleaning Plan Manager · Admin dashboard
 
-Responsive React + Vite + TypeScript dashboard using Tailwind and the Cleaning Plan Fastify REST API. It does not contact Time Tracker or use its credentials.
+Responsive React + Vite + TypeScript dashboard using Tailwind and the Cleaning Plan Fastify REST API.
 
 ## Run locally
 

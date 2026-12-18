@@ -16,7 +16,7 @@ files=[]
 for p in root.rglob('*'):
     rel=p.relative_to(root)
     if p==out or p.is_symlink() or not p.is_file(): continue
-    if any(x in blacklist or x.startswith('dist-') for x in rel.parts): continue
+    if any(x in blacklist or x.startswith(('dist-', 'dist.', 'dist_', '.expo-')) for x in rel.parts): continue
     if any((x=='.env' or x.startswith('.env.')) and x!='.env.example' for x in rel.parts): continue
     if p.name.startswith('seed.rendered') or p.suffix in {'.pem','.key','.log','.pdf','.webm','.mp4'}: continue
     files.append((p,rel))

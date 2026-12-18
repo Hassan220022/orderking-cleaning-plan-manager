@@ -1,14 +1,30 @@
 # Cleaning Plan Manager · Backend
 
-Fastify + TypeScript on Node.js 22+ with Zod, Supabase Auth/Postgres/Storage, and CSV/PDF proof exports. The default API port is **4100**; mobile and dashboard must use this same API origin. This project has its own Supabase database, authentication accounts and proof bucket. Never point it at the Time Tracker project.
+Fastify + TypeScript on Node.js 22+ with Zod, Supabase Auth/Postgres/Storage, and CSV/PDF proof exports. The default API port is **4100**; mobile and dashboard must use this same API origin. Use a dedicated Supabase database, set of accounts and proof bucket.
 
 ## Run
 
 1. From this directory run `npm ci` and copy `.env.example` to `.env`.
 2. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the **Cleaning Plan Manager** project. A Supabase publishable key (or legacy anon key) is enough: no service-role key is used by the server, mobile app or dashboard.
-3. For a new, empty environment only, apply `supabase/migrations/20261217220424_cleaning_plan.sql` through the Supabase migration tool. If the environment is already provisioned, do not reapply the schema or fixture.
+3. Apply the SQL files in [`supabase/migrations/`](supabase/migrations/) in filename order. For an existing environment, apply only migrations not already recorded; do not rerun the initial migration or seed.
 4. Adjust `CORS_ORIGINS` to the dashboard origin and any Expo web QA origin. Run `npm run dev`, or `npm run build && npm start`. A successful `GET /health` response is `{"status":"ok"}`; it checks the web server, not data availability or email delivery.
-5. In Supabase Auth, enable email/password and allow the exact `PASSWORD_RESET_REDIRECT` URL configured for the mobile development build. Configure SMTP to deliver to recipients outside the Supabase team and verify the actual recovery flow. An Expo Go preview does not claim to own the production custom scheme.
+5. In Supabase Auth, enable email/password. Leave recovery disabled unless the selected environment has a verified email delivery path (see below).
+
+### Password recovery
+
+The backend defaults to `PASSWORD_RESET_ENABLED=false`. Leave it disabled until the dedicated Supabase project has an authorized SMTP service for the intended recipients and the **Auth → Email Templates → Reset password** template contains the numeric one-time code `{{ .Token }}` instead of a confirmation link. Supabase's default mail service is limited to authorized project-team addresses and does not validate external delivery. See [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates) and [SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp).
+
+Example recovery template:
+
+```html
+<h2>Reset your Cleaning Plan Manager password</h2>
+<p>Enter this one-time code in the app: <strong>{{ .Token }}</strong></p>
+<p>If you did not request a reset, ignore this email.</p>
+```
+
+After testing the message in the target environment, set `PASSWORD_RESET_ENABLED=true`. Staff request a code, then enter it and a new password in the app. The reset endpoint does not accept an existing sign-in token. It verifies the code specifically for recovery, keeps the recovery session server-side, and requests revocation of existing sessions after the password changes. The request response is the same for eligible and unknown email addresses; that response alone is not evidence of receipt.
+
+Set `TRUSTED_PROXY_IPS` only when a known reverse proxy fronts this API. Use comma-separated exact proxy IPs (not hostnames or CIDRs). The default trusts no forwarded client IP headers.
 
 ### Demo fixtures
 
@@ -32,16 +48,17 @@ Responses are JSON unless an export endpoint is requested. Every handler validat
 |---|---|
 | `POST /auth/register` | `{name,email,password}` → session or `confirmation_required` when email verification is enabled |
 | `POST /auth/login` | `{email,password}` → `{access_token,expires_at,user}`; expiry uses Unix seconds |
-| `POST /auth/forgot-password` | `{email}` → generic response, requests Supabase email |
-| `POST /auth/reset-password` | `{password}`, Bearer recovery access token |
+| `POST /auth/forgot-password` | `{email}` → generic response; requests the recovery code when enabled |
+| `POST /auth/reset-password` | `{email,code,password}`; code is 6–10 digits, no Bearer token |
 | `GET /auth/me` | `{id,email,name,role}` |
 | `GET /rooms/my` | staff `{items:[occurrence]}`; each room includes its clean status, not its secret QR token |
 | `GET /rooms` | admin `{items:[room]}`; each room includes its QR token and embedded schedules |
 | `POST /rooms`, `PATCH /rooms/:id` | admin room name, floor, active state, or optional `regenerate_qr` on PATCH |
 | `POST /rooms/:id/schedules`, `PATCH /schedules/:id` | admin schedule assignment and window; frequencies `daily`, `weekdays`, `weekly`; weekly takes ISO weekday 1–7 |
+| `POST /scans/resolve` | staff `{qr_token,scanned_at}` → `{room_id,room_name,floor}`; validates without creating a scan |
 | `POST /scans` | staff `{scan_id,qr_token,scanned_at,checklist?}` → confirmed scan or same existing scan on owner retry |
 | `POST /scans/sync` | staff `{scans:[…]}` (1–25) → `{items:[{scan_id,ok,scan?,error?}]}`; independent per-item result |
-| `POST /scans/:id/photo` | staff owner; `{base64,mime_type}` JPEG/PNG/WebP up to 5 MiB decoded; return short-lived signed URL |
+| `POST /scans/:id/photo` | staff owner; `{base64,mime_type}` JPEG/PNG/WebP up to 5 MiB decoded; staff response does not expose a signed URL |
 | `GET /scans/my` | staff `{items,total,page,limit}` |
 | `GET /scans`, `GET /audit` | admin paginated collections; optional room, user, and date filters |
 | `GET /reports/overdue` | admin `{items,from,to}` for due windows whose end passed |
@@ -53,10 +70,10 @@ For lists use `page` (1-based), `limit` (1–100), `room_id`, `user_id` or `staf
 
 ### What the evidence does and doesn’t prove
 
-- QR tokens come from cryptographic random bytes. Staff cannot read them through room assignments, Supabase RLS or the redacted history lookup. A valid scan also needs the staff member’s active assignment at the captured Cairo time. Rotation invalidates an old token for scans not yet accepted; previously accepted client-ID retries still return the original record. QR possession alone is not physical-presence attestation.
+- QR tokens come from cryptographic random bytes. Staff cannot read them through room assignments, Supabase RLS or the redacted history lookup. The captured Cairo time controls assignment matching. An active window takes precedence; a scan after the most recent ended same-day window is recorded as late when eligible. A completed occurrence is never reused as a second cleaning. Rotation invalidates an old token for scans not yet accepted; previously accepted client-ID retries still return the original record. QR possession alone is not physical-presence attestation.
 - Offline timestamps are recorded separately from the server’s `synced_at` and accepted up to seven days in the past, with two minutes of future clock tolerance. The same UUID is idempotent per owner; a different UUID cannot add a second scan for the same schedule occurrence. Offline work for an assignment edited/deactivated before upload may need admin review; schedule definitions are not historical snapshots.
 - The scan insert and initial audit event share one PostgreSQL transaction. Audit hashes contain the prior hash, immutable event facts and a canonical representation of the timestamp. An advisory lock serializes appends. RLS and grants disallow authenticated writers to the audit table, and a trigger rejects normal UPDATE, DELETE and TRUNCATE. This is tamper evidence, not protection against a database superuser rewriting the entire chain; anchor a head hash externally for higher assurance.
-- Images are stored under a per-user/per-scan path in a private bucket, with file size and MIME restrictions. Signed URLs expire in five minutes. Use HTTPS, configure trusted proxies and shared rate limiting, and define retention for physical proof before a production launch.
+- Images are stored under a per-user/per-scan path in a private bucket, with file size and MIME restrictions. Only the admin scan list generates signed proof URLs, expiring after five minutes. Use HTTPS, configure trusted proxies and shared rate limiting, and define retention for physical proof before a production launch.
 
 ## Verification
 

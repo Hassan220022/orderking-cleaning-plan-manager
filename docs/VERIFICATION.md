@@ -1,23 +1,23 @@
-# Verification notes
+# Verification results
 
-## Hosted environment
+## Environment and fixtures
 
-The dedicated OrderKing **Cleaning Plan Manager** project was empty before migration. The Cleaning Plan Manager migration was applied there through Supabase MCP; Time Tracker was not reused. Verified row-level security on all five application tables, a private proof bucket, and publication of scan inserts to Realtime.
+Verification ran against a dedicated Supabase environment seeded with two synthetic accounts, 10 rooms across two floors, 10 schedules, a week of historical data, and a deliberately missed cleaning. The database configuration was checked for row-level security, private proof-photo storage, and publication of scan inserts to Realtime.
 
-The synthetic fixtures initially contained ten rooms across two floors, ten schedules, seven days of data, 69 scans, two test users, and a deliberately missed visit. Testing adds new synthetic proof records rather than changing historical fixture results.
+## Checks run
 
-## Results
+| Area | Observed result |
+| --- | --- |
+| Backend | TypeScript, production build, and automated API, schema and report checks passed. A live run authenticated both roles, blocked staff access to admin routes, and returned staff assignments without room QR tokens. Repeated concurrent requests for one client UUID produced a single record. A synthetic photo upload created one audit event and preserved the chain; an authorized reviewer retrieved the private evidence through a signed URL. In the current API, the admin scan list issues these URLs, not the staff upload response. |
+| Mobile | TypeScript and offline queue/domain tests passed. Expo bundles were exported for web, iOS, and Android. Bundle output is not device-execution evidence. |
+| Dashboard | TypeScript and Vite build passed. Chromium fixture tests exercised role enforcement, room and schedule actions, QR output, filters, proof exports, audit display, and responsive layout. |
+| Connected browser | Actual QR-image decoding while Chromium was offline added one pending scan. On reconnect, the app automatically synced it with the original UUID and capture timestamp. The same scan appeared once in staff History, the admin Proof Trail, the scoped CSV and the PDF. The server's audit verification reported an intact chain. |
 
-The backend typecheck, production build, and five automated tests passed.
+## Not verified
 
-- **Live API:** Both synthetic accounts authenticated. Staff were denied admin routes, and room assignments did not reveal QR tokens. Concurrent retries with one client UUID produced one database record. Attaching a sample image added one proof event, returned a signed URL, and preserved audit continuity. Room-scoped CSV and PDF exports passed signature and content checks.
-- **Mobile:** TypeScript and nine offline/domain tests passed. Expo web, iOS, and Android bundles exported successfully. No physical iPhone/Android execution, native camera, or real airplane-mode test is claimed on the basis of bundles.
-- **Admin dashboard:** TypeScript and Vite production build passed. Three Chromium fixture tests cover access denial, scheduling, QR output, proof filters, exports, audit display, and responsive bounds. Realtime is optional; the publication is configured, but receipt over a production WebSocket is not claimed unless independently verified.
-- **Auth email:** The reset flow with a custom scheme is implemented. Receipt of an external recovery email and a native app deep-link launch remain unverified.
-- **Overdue reminders:** Optional on-device reminder scheduling is implemented; it is not a remote push service and physical notification delivery has not been verified.
+- Physical-device installation and camera capture, a device restart while offline, and native airplane-mode networking.
+- Receipt of an external password-recovery email and completion on a physical device.
+- Remote push or physical-device notification delivery; on-device reminders are a separate capability.
+- End-to-end delivery of a Realtime event to the production dashboard over a live WebSocket. A configured database publication alone does not demonstrate receipt.
 
-## Connected browser run
-
-The final Chromium run used a real synthetic room QR image and browser network isolation. It displayed **one pending scan** while offline. Restoring connectivity caused automatic sync without another user action. The server returned the same client UUID and original capture timestamp. Replaying the queued payload did not duplicate the record. Staff History and the admin Proof Trail both showed the same cleaning. The downloaded CSV and the extracted PDF text each contained that scan UUID exactly once, and the audit chain verified.
-
-The recording uses this actual browser run. It is not a physical iPhone, device camera, or airplane-mode recording. The connected run is reproducible through [the QA harness](../tests/README.md).
+To reproduce the full browser workflow, see [the connected test](../tests/README.md). Use [the acceptance checklist](ACCEPTANCE.md) for remaining physical-device checks.

@@ -24,4 +24,4 @@ Use a live, seeded build in the dedicated Cleaning Plan Manager environment. Reh
 | 1:44–2:24 | Show transaction, role check and unique key or the related checks in code | “Client-only duplication protection isn't enough. The backend must make the idempotency decision in the same authoritative write path.” |
 | 2:24–2:30 | Show confirmed scan and export summary | “One scan, one proof record.” |
 
-Do not assume a voice can replace the applicant's own narration. Verify duration, playback, display legibility, and absence of sensitive values. Keep both file links in the repository root README with reviewer access before any submission. No external publishing is implicit.
+Before sharing either recording, verify duration, playback, display legibility, and the absence of sensitive values. The two English MP4s require separate links and reviewer access. The browser preview remains supplemental until a native camera and airplane-mode run is captured.

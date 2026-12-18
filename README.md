@@ -1,33 +1,39 @@
 # Cleaning Plan Manager
 
-Cleaning Plan Manager connects an Expo app for cleaning staff to a Fastify API and a Vite admin dashboard. Staff capture room QR codes, retain pending scans when the device loses connectivity, and sync when it reconnects. Administrators manage rooms and schedules and review the resulting proof trail. The design treats a pending local scan and an accepted server record as different states.
+A QR-based cleaning workflow with an Expo staff app, a Fastify API, and a React admin dashboard. Staff scan assigned rooms, keep pending cleanings when connectivity drops, and sync automatically when it returns. Managers assign schedules, review missed cleanings and proof photos, and export room-level evidence.
 
-| Component | Set up and run |
-| --- | --- |
-| Expo React Native mobile app | [mobile/README.md](mobile/README.md) |
-| Fastify API, database migrations and seed | [backend/README.md](backend/README.md) |
-| Vite manager dashboard | [dashboard/README.md](dashboard/README.md) |
+## Project layout
 
-## Run the three apps
+| Component | Role | Setup |
+| --- | --- | --- |
+| `mobile/` | Assigned rooms, QR capture, offline queue, scan history | [Mobile guide](mobile/README.md) |
+| `backend/` | Authentication, scan validation, Supabase schema and seed, reports | [API and database guide](backend/README.md) |
+| `dashboard/` | Rooms, printable QR codes, schedules, proof trail | [Dashboard guide](dashboard/README.md) |
+| `tests/` | Connected browser verification and proof-export checks | [Test guide](tests/README.md) |
 
-1. Use Node.js 24 LTS. Run `npm ci` in each application and follow its setup guide to create a local environment file from the example. Do not commit the actual environment files or test passwords.
-2. Configure the API for the **Cleaning Plan Manager** Supabase project. Do not reuse the Time Tracker project, its keys, or its seed data. When setting up a fresh project, apply the Cleaning Plan Manager migrations and then load the synthetic demo fixtures.
-3. Start the API, then the dashboard and Expo app. The API listens on port **4100** by default. Use the host machine's LAN address on a phone, `localhost` for a local iOS Simulator, or `10.0.2.2` for a standard Android emulator.
-4. Sign in to the staff and admin interfaces with the separately provided synthetic demo credentials. For device testing, use a QR generated from the admin app and turn off the network **after** loading the staff account and assigned rooms. Restore the network to observe sync. Do not equate a browser preview or successful bundle with a native camera test.
+## Run locally
 
-## Main workflow
+1. Use Node.js 24 LTS. Run `npm ci` in each application and copy its `.env.example` as described in the setup guide.
+2. Create a dedicated Supabase environment for the application. Apply the [migrations](backend/supabase/migrations/), then [load the synthetic fixtures](backend/README.md#demo-fixtures). They include 10 rooms across two floors, schedules, seven days of scan history, and a missed cleaning.
+3. Start the API on port **4100**, then the dashboard and Expo app. Use your computer's LAN address on a physical phone, `localhost` on an iOS Simulator, or `10.0.2.2` on a standard Android emulator.
+4. Use the seeded staff and admin accounts. Existing demo credentials are provided privately to the intended reviewer; fresh installations generate their own distinct demo passwords. Never commit active environment files, passwords, or exported proof data.
 
-Create a room, assign a schedule, and print the room QR in the admin dashboard. With the corresponding staff account, capture the code in the mobile app, optionally complete the checklist and attach a proof photo, then confirm. On an offline device the app queues the scan using a client-generated identifier and timestamp; the backend validates and deduplicates uploads. Use the proof trail to find the accepted scan, inspect overdue schedules, export the room's evidence, and verify the audit chain.
+## How a scan becomes proof
 
-A QR identifies a room; it is not a guarantee that someone was physically present or that a cleaning was performed. The recorded scan and optional evidence support review. Proof photos are private and credentials are distributed outside the repository.
+1. An admin assigns a room schedule and generates its printable QR.
+2. Staff read the QR, optionally complete a checklist or attach a photo, and save. A scan saved offline has a persistent client UUID and appears as pending until the server acknowledges it.
+3. On reconnect, the app retries the same UUID. The API checks the assignment and captured time, records eligible late cleanings as late, and prevents a duplicate for that schedule occurrence. Capture and sync times are stored separately.
+4. An admin filters the proof trail and exports CSV or PDF. Photos are in a private bucket and are accessed through expiring signed URLs. The append-only audit hash chain detects inconsistencies in recorded event history.
+
+A QR identifies a room but cannot prove physical presence or that cleaning took place. An audit chain makes tampering evident under normal database permissions; it does not protect against unrestricted database administrators rewriting the entire chain.
 
 ## Verification
 
-See [the verification notes](docs/VERIFICATION.md), [acceptance checklist](docs/ACCEPTANCE.md), and [connected test instructions](tests/README.md). The [API smoke test](scripts/smoke.mjs) is read-only by default; enable mutations only with synthetic test credentials, an unused assigned room, and the dedicated Cleaning Plan environment. Run `bash scripts/package-source.sh` to build a source-only ZIP without credentials or test artifacts.
+See [verification results](docs/VERIFICATION.md), the [acceptance checklist](docs/ACCEPTANCE.md), and the [connected browser test](tests/README.md). The [API smoke test](scripts/smoke.mjs) is read-only unless explicitly opted into mutations with synthetic credentials. To assemble a source-only ZIP, run `bash scripts/package-source.sh`.
 
-## English demo recordings
+## Demo recordings
 
-1. [Connected walkthrough (4:30)](https://drive.google.com/file/d/1ObxoruxTsa4X7GVPC3W4acN9HjJDB7OB/view?usp=drivesdk): offline QR-image capture, automatic sync, and the same scan in the dashboard proof export.
-2. [Backend Strength Showcase (2:30)](https://drive.google.com/file/d/1eDoMs74QKFxPFgm9YlGPSu7hg-Ya9BKF/view?usp=drivesdk): replay handling, scoped proof exports, and audit verification.
+1. [English connected walkthrough (4:30)](https://drive.google.com/file/d/1ObxoruxTsa4X7GVPC3W4acN9HjJDB7OB/view?usp=drivesdk)
+2. [English Backend Strength Showcase (2:30)](https://drive.google.com/file/d/1eDoMs74QKFxPFgm9YlGPSu7hg-Ya9BKF/view?usp=drivesdk)
 
-The recordings show the connected browser run. They do not demonstrate a physical phone's camera or airplane mode. Synthetic staff and admin credentials are shared separately with authorized reviewers.
+The English walkthrough (4–5 minutes) and separate Backend Strength Showcase (2–3 minutes) are intended to demonstrate the workflow and its design choices. The connected browser run decoded a real QR image, queued a scan while Chromium was offline, and verified the same record after automatic sync. It did not test a physical phone's camera or airplane mode. See the [recording guide](docs/RECORDING.md) for the native walkthrough procedure.
