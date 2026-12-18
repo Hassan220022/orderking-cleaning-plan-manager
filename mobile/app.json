@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Cleaning Plan Manager",
+    "slug": "cleaning-plan-manager",
+    "version": "1.0.0",
+    "scheme": "cleaningplan",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "eg.orderking.cleaningplan", "infoPlist": { "ITSAppUsesNonExemptEncryption": false } },
+    "android": { "package": "eg.orderking.cleaningplan" },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": [
+      ["expo-camera", { "cameraPermission": "Scan the QR code at the assigned room.", "recordAudioAndroid": false, "barcodeScannerEnabled": true }],
+      "expo-secure-store",
+      "expo-notifications",
+      ["expo-image-picker", { "photosPermission": "Choose a photo as cleaning proof.", "cameraPermission": "Take a photo as cleaning proof.", "microphonePermission": false }]
+    ]
+  }
+}

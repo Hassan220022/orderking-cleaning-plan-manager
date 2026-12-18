@@ -1,0 +1,7 @@
+# Linked browser QA
+
+`run-connected-qa.sh` starts API, dashboard and an actual Expo web export on loopback, then executes `connected-demo.mts`. It deliberately requires credentials for synthetic `@cleaning.example` users and explicit opt-in because it adds one synthetic scan. Check that the backend environment targets the **new Cleaning Plan Manager project**, not Time Tracker. Use a private env file or export secret values without recording them into the source or commands.
+
+Required variables: `CLEANING_QA_STAFF_PASSWORD`, `CLEANING_QA_ADMIN_PASSWORD`, `CLEANING_QA_CONFIRM=cleaning-plan-manager`, `CLEANING_QA_MUTATE=1`, and `CLEANING_QA_ARTIFACTS` pointing to a private directory outside this repository. Staff/admin emails default to cleaner/admin at cleaning.example. Install package dependencies in backend, dashboard and mobile first. Install Chromium using the dashboard's Playwright CLI or set `CLEANING_QA_CHROMIUM` to a compatible headless executable. Optional: `CLEANING_QA_RECORD=1`, `CLEANING_QA_HOLD_SECONDS=5`, `CLEANING_QA_WEB_DIST` for an already built Expo export targeting the same loopback API.
+
+Run `bash tests/run-connected-qa.sh`. Outputs include screens, CSV/PDF downloads, runtime evidence, relative cue times and, if enabled, separate raw recordings. The fixture must have an unused due assignment. The test decodes an actual QR image and sets Chromium offline; it does **not** verify physical iOS, hardware camera permissions, offline cold launch or native airplane mode. See the acceptance and recording runbooks for those checks.
