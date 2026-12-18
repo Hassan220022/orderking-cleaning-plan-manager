@@ -1,6 +1,12 @@
 import { Host, RNHostView, TabView } from '@expo/ui/swift-ui';
-import { frame, tabViewStyle } from '@expo/ui/swift-ui/modifiers';
+import {
+  background,
+  frame,
+  tabViewStyle,
+  tint,
+} from '@expo/ui/swift-ui/modifiers';
 import { View } from 'react-native';
+import { usePalette } from './ui';
 import {
   isWorkspaceTab,
   workspaceTabs,
@@ -18,10 +24,19 @@ export function WorkspaceNavigator({
   dark,
   children,
 }: WorkspaceTabsProps) {
+  const palette = usePalette();
   return (
-    <Host style={{ flex: 1 }} colorScheme={dark ? 'dark' : 'light'}>
+    <Host
+      style={{ flex: 1, backgroundColor: palette.background }}
+      colorScheme={dark ? 'dark' : 'light'}
+    >
       <TabView
-        modifiers={tabStyle}
+        modifiers={[
+          ...tabStyle,
+          // Paint behind the tab bar and home indicator without changing layout insets.
+          background(palette.background, { ignoresSafeAreaEdges: 'bottom' }),
+          tint(palette.brand),
+        ]}
         selection={selected}
         onSelectionChange={(value) => {
           if (isWorkspaceTab(value)) onSelect(value);
