@@ -8,7 +8,6 @@ import React, {
 import {
   AppState,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -20,7 +19,8 @@ import { StatusBar } from 'expo-status-bar';
 import { randomUUID } from 'expo-crypto';
 import * as Network from 'expo-network';
 import { Auth } from './src/Auth';
-import { NavigationSurface } from './src/NavigationSurface';
+import { WorkspaceNavigator } from './src/WorkspaceNavigator';
+import type { WorkspaceTab } from './src/workspaceTabs';
 import {
   HistoryScreen,
   ProfileScreen,
@@ -71,30 +71,7 @@ import {
   layout,
   nightPalette,
   usePalette,
-  type Icon,
 } from './src/ui';
-type Tab = 'rooms' | 'scan' | 'history' | 'profile';
-const tabs: ReadonlyArray<{
-  id: Tab;
-  label: string;
-  icon: Icon;
-  test: string;
-}> = [
-  { id: 'rooms', label: 'Rooms', icon: 'business-outline', test: 'rooms-tab' },
-  { id: 'scan', label: 'Scan', icon: 'scan-outline', test: 'scan-tab' },
-  {
-    id: 'history',
-    label: 'History',
-    icon: 'time-outline',
-    test: 'scan-history-tab',
-  },
-  {
-    id: 'profile',
-    label: 'Profile',
-    icon: 'person-circle-outline',
-    test: 'profile-tab',
-  },
-];
 const themeKey = 'cleanplan:v1:theme';
 function onlineFrom(x: Network.NetworkState) {
   if (Platform.OS === 'web' && typeof navigator !== 'undefined')
@@ -113,7 +90,7 @@ function Workspace({
   onTheme: (x: ThemeMode) => void;
 }) {
   const p = usePalette();
-  const [tab, setTab] = useState<Tab>('rooms');
+  const [tab, setTab] = useState<WorkspaceTab>('rooms');
   const [rooms, setRooms] = useState<Room[]>([]),
     [roomsLoading, setRoomsLoading] = useState(true),
     [roomsError, setRoomsError] = useState('');
@@ -412,7 +389,7 @@ function Workspace({
     setScanErr('');
     setScanKey((k) => k + 1);
   };
-  const navigate = (next: Tab) => {
+  const navigate = (next: WorkspaceTab) => {
     if (next !== tab && next !== 'scan') {
       clearScan();
       setReceipt(null);
@@ -541,166 +518,142 @@ function Workspace({
           </View>
         </View>
       </View>
-      <ScrollView
-        key={tab}
-        keyboardShouldPersistTaps="handled"
-        style={{ flex: 1 }}
-        contentContainerStyle={[layout.page, { paddingTop: 14 }]}
-        refreshControl={
-          tab === 'rooms' || tab === 'history' ? (
-            <RefreshControl
-              refreshing={tab === 'rooms' ? roomsLoading : histLoading}
-              onRefresh={() => {
-                if (tab === 'rooms') void refreshRooms();
-                else void refreshHistory();
-              }}
-              tintColor={p.brand}
-            />
-          ) : undefined
-        }
+      <WorkspaceNavigator
+        selected={tab}
+        onSelect={navigate}
+        dark={p === nightPalette}
       >
-        {queueError ? (
-          <>
-            <Notice message={queueError} tone="bad" />
-            <Button
-              label="Reload saved scans"
-              mode="light"
-              onPress={() => {
-                void loadQueue();
-              }}
-            />
-          </>
-        ) : null}
-        {syncError ? <Notice message={syncError} tone="bad" /> : null}
-        {hasRejected ? (
-          <View testID="scan-rejection-banner" style={{ gap: 6 }}>
-            <Notice
-              message="A saved scan or proof photo needs attention. See its reason in History."
-              tone="bad"
-            />
-            {tab !== 'history' ? (
+        <ScrollView
+          key={tab}
+          keyboardShouldPersistTaps="handled"
+          style={{ flex: 1 }}
+          contentContainerStyle={[layout.page, { paddingTop: 14 }]}
+          refreshControl={
+            tab === 'rooms' || tab === 'history' ? (
+              <RefreshControl
+                refreshing={tab === 'rooms' ? roomsLoading : histLoading}
+                onRefresh={() => {
+                  if (tab === 'rooms') void refreshRooms();
+                  else void refreshHistory();
+                }}
+                tintColor={p.brand}
+              />
+            ) : undefined
+          }
+        >
+          {queueError ? (
+            <>
+              <Notice message={queueError} tone="bad" />
               <Button
-                label="Review rejected scans"
+                label="Reload saved scans"
                 mode="light"
-                onPress={() => navigate('history')}
+                onPress={() => {
+                  void loadQueue();
+                }}
               />
-            ) : null}
-          </View>
-        ) : null}
-        {tab === 'rooms' ? (
-          <RoomScreen
-            rooms={rooms}
-            loading={roomsLoading}
-            error={roomsError}
-            refresh={() => {
-              void refreshRooms();
-            }}
-            scan={() => navigate('scan')}
-          />
-        ) : null}
-        {tab === 'scan' ? (
-          receipt ? (
-            <ScanReceiptScreen
-              receipt={receipt}
-              next={() => {
-                setReceipt(null);
-                clearScan();
-              }}
-              history={() => navigate('history')}
-            />
-          ) : (
-            <ScanScreen
-              key={scanKey}
-              read={onRead}
-              captured={rawToken !== null}
-              invalid={invalid}
-              reset={clearScan}
-              confirm={(list, photo) => {
-                void confirm(list, photo);
-              }}
-              busy={scanBusy}
-              error={scanErr}
-              online={online}
-              room={roomIdentity}
-              resolving={resolving}
-              queueReady={queueReady}
-            />
-          )
-        ) : null}
-        {tab === 'history' ? (
-          <HistoryScreen
-            history={history}
-            pending={pending}
-            loading={histLoading}
-            more={histMore}
-            error={histError}
-            refresh={() => {
-              void refreshHistory();
-            }}
-            next={() => {
-              void refreshHistory(page + 1);
-            }}
-            sync={() => {
-              void sendPending();
-            }}
-            syncing={syncing}
-            onRemove={(id) => {
-              void store
-                .remove(id)
-                .then(() => applyChange({ id, item: null }))
-                .catch((e) => setSyncError(failure(e)));
-            }}
-          />
-        ) : null}
-        {tab === 'profile' ? (
-          <ProfileScreen
-            session={session}
-            theme={theme}
-            onTheme={onTheme}
-            reminders={reminders}
-            onReminders={() => {
-              void toggleReminders();
-            }}
-            onSignOut={() => {
-              void cancelReminders(session.profile.id).catch(() => {});
-              signOut();
-            }}
-            online={online}
-            setting={setting}
-            error={prefsError}
-          />
-        ) : null}
-      </ScrollView>
-      <NavigationSurface>
-        {tabs.map((t) => (
-          <Pressable
-            key={t.id}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === t.id }}
-            aria-selected={tab === t.id}
-            accessibilityLabel={t.label}
-            testID={t.test}
-            onPress={() => navigate(t.id)}
-            style={appStyles.navTab}
-          >
-            <View
-              style={[
-                appStyles.navIcon,
-                { backgroundColor: tab === t.id ? p.surface2 : 'transparent' },
-              ]}
-            >
-              <Glyph
-                name={t.icon}
-                color={tab === t.id ? p.brand : p.ink}
-                size={22}
+            </>
+          ) : null}
+          {syncError ? <Notice message={syncError} tone="bad" /> : null}
+          {hasRejected ? (
+            <View testID="scan-rejection-banner" style={{ gap: 6 }}>
+              <Notice
+                message="A saved scan or proof photo needs attention. See its reason in History."
+                tone="bad"
               />
+              {tab !== 'history' ? (
+                <Button
+                  label="Review rejected scans"
+                  mode="light"
+                  onPress={() => navigate('history')}
+                />
+              ) : null}
             </View>
-            <Copy kind="small" color={tab === t.id ? p.brand : p.ink}>
-              {t.label}
-            </Copy>
-          </Pressable>
-        ))}
-      </NavigationSurface>
+          ) : null}
+          {tab === 'rooms' ? (
+            <RoomScreen
+              rooms={rooms}
+              loading={roomsLoading}
+              error={roomsError}
+              refresh={() => {
+                void refreshRooms();
+              }}
+              scan={() => navigate('scan')}
+            />
+          ) : null}
+          {tab === 'scan' ? (
+            receipt ? (
+              <ScanReceiptScreen
+                receipt={receipt}
+                next={() => {
+                  setReceipt(null);
+                  clearScan();
+                }}
+                history={() => navigate('history')}
+              />
+            ) : (
+              <ScanScreen
+                key={scanKey}
+                read={onRead}
+                captured={rawToken !== null}
+                invalid={invalid}
+                reset={clearScan}
+                confirm={(list, photo) => {
+                  void confirm(list, photo);
+                }}
+                busy={scanBusy}
+                error={scanErr}
+                online={online}
+                room={roomIdentity}
+                resolving={resolving}
+                queueReady={queueReady}
+              />
+            )
+          ) : null}
+          {tab === 'history' ? (
+            <HistoryScreen
+              history={history}
+              pending={pending}
+              loading={histLoading}
+              more={histMore}
+              error={histError}
+              refresh={() => {
+                void refreshHistory();
+              }}
+              next={() => {
+                void refreshHistory(page + 1);
+              }}
+              sync={() => {
+                void sendPending();
+              }}
+              syncing={syncing}
+              onRemove={(id) => {
+                void store
+                  .remove(id)
+                  .then(() => applyChange({ id, item: null }))
+                  .catch((e) => setSyncError(failure(e)));
+              }}
+            />
+          ) : null}
+          {tab === 'profile' ? (
+            <ProfileScreen
+              session={session}
+              theme={theme}
+              onTheme={onTheme}
+              reminders={reminders}
+              onReminders={() => {
+                void toggleReminders();
+              }}
+              onSignOut={() => {
+                void cancelReminders(session.profile.id).catch(() => {});
+                signOut();
+              }}
+              online={online}
+              setting={setting}
+              error={prefsError}
+            />
+          ) : null}
+        </ScrollView>
+      </WorkspaceNavigator>
     </>
   );
 }
@@ -760,7 +713,11 @@ export default function App() {
         <StatusBar style={dark ? 'light' : 'dark'} />
         <SafeAreaView
           style={[appStyles.shell, { backgroundColor: p.background }]}
-          edges={['top', 'bottom']}
+          edges={
+            Platform.OS === 'ios' && !boot && session
+              ? ['top']
+              : ['top', 'bottom']
+          }
         >
           {boot ? (
             <View style={{ padding: 18, marginTop: 50 }}>
@@ -786,18 +743,4 @@ export default function App() {
 const appStyles = StyleSheet.create({
   shell: { width: '100%', maxWidth: 470, alignSelf: 'center', flex: 1 },
   header: { borderBottomWidth: 1, paddingHorizontal: 15, paddingVertical: 8 },
-  navTab: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 47,
-    gap: 2,
-  },
-  navIcon: {
-    borderRadius: 15,
-    width: 47,
-    height: 26,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
 });

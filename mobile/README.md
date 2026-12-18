@@ -10,9 +10,9 @@ Expo SDK 58 and React Native. The staff app connects to a dedicated Cleaning Pla
 4. Run `npm start` and open the matching Expo client. For native testing, prefer a development build with camera and notification plugins configured. For web QA use `npm run export:web` and serve `dist` from port 5175; make sure the API allows that exact web origin.
 5. Sign in as the assigned cleaning staff account supplied separately. New registrations get staff permissions only and need an admin to assign rooms.
 
-## Navigation appearance
+## Native iOS navigation
 
-On a compatible iOS 26+ build, the bottom tab background uses Apple's native Liquid Glass via [Expo GlassEffect](https://docs.expo.dev/versions/v58.0.0/sdk/glass-effect/). iOS with Reduce Transparency enabled, unsupported iOS builds, Android, and web use the same tabs over an opaque surface. The effect is limited to navigation; it does not cover the scanner, scrollable content, or forms. Rebuild an existing custom iOS development client to include the new native module. Updating the JavaScript bundle alone does not add a native dependency.
+The staff workspace on iPhone and iPad uses the [native SwiftUI TabView](https://docs.expo.dev/versions/v58.0.0/sdk/ui/swift-ui/tabview/#bottom-tab-bar), including standard system icons and appearance. On iOS 26 it uses Apple's own Liquid Glass; earlier supported iOS versions and accessibility settings use their system appearance. Android and web use a plain opaque tab bar. Rebuild existing custom iOS development clients to include `@expo/ui`; a JavaScript update alone cannot add the native dependency.
 
 ## Offline QR workflow
 
@@ -36,4 +36,4 @@ npx expo export --platform ios
 npx expo export --platform android
 ```
 
-The tests exercise navigation fallback selection, QR validation, per-account queue persistence, network retry, photo retry without replaying the cleaning, rejection handling, and Cairo dates. A bundle export is not evidence of physical-camera or iPhone runtime verification.
+The tests exercise tab selection, QR validation, per-account queue persistence, network retry, photo retry without replaying the cleaning, rejection handling, and Cairo dates. A bundle export is not evidence of physical-camera or iPhone runtime verification.
