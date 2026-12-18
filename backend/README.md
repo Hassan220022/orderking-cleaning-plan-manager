@@ -47,10 +47,10 @@ Responses are JSON unless an export endpoint is requested. Every handler validat
 | Method/path                                         | Request / response                                                                                               |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `POST /auth/register`                               | `{name,email,password}` → session or `confirmation_required` when email verification is enabled                  |
-| `POST /auth/login`                                  | `{email,password}` → `{access_token,refresh_token,expires_at,user}`; expiry uses Unix seconds                     |
+| `POST /auth/login`                                  | `{email,password}` → `{access_token,refresh_token,expires_at,user}`; expiry uses Unix seconds                    |
 | `POST /auth/refresh`                                | `{refresh_token}` → rotated session or `401` when the refresh token is rejected                                  |
 | `POST /auth/forgot-password`                        | `{email}` → generic response; requests the recovery code when enabled                                            |
-| `POST /auth/reset-password`                         | `{email,code,password}`; code is 6–10 digits, recovery OTP only, no Bearer token, password at least 8 characters  |
+| `POST /auth/reset-password`                         | `{email,code,password}`; code is 6–10 digits, recovery OTP only, no Bearer token, password at least 8 characters |
 | `GET /auth/me`                                      | `{id,email,name,role}`                                                                                           |
 | `GET /rooms/my`                                     | staff `{items:[occurrence]}`; each room includes its clean status, not its secret QR token                       |
 | `GET /rooms`                                        | admin `{items:[room]}`; each room includes its QR token and embedded schedules                                   |
