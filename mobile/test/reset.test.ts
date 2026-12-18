@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
 
 test('password reset submits a recovery code without any bearer access token', async () => {
   process.env.EXPO_PUBLIC_API_URL = 'http://localhost:4100';

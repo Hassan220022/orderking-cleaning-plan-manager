@@ -1,35 +1,15 @@
-import {
-  Group,
-  Host,
-  RNHostView,
-  TabView,
-} from '@expo/ui/swift-ui';
-import {
-  background,
-  frame,
-  ignoreSafeArea,
-  tabViewStyle,
-  tint,
-} from '@expo/ui/swift-ui/modifiers';
+import { Group, Host, RNHostView, TabView } from '@expo/ui/swift-ui';
+import { background, frame, ignoreSafeArea, tabViewStyle, tint } from '@expo/ui/swift-ui/modifiers';
 import { View } from 'react-native';
 import { usePalette } from './ui';
-import {
-  isWorkspaceTab,
-  workspaceTabs,
-  type WorkspaceTabsProps,
-} from './workspaceTabs';
+import { isWorkspaceTab, type WorkspaceTabsProps, workspaceTabs } from './workspaceTabs';
 
 const tabStyle = [
   tabViewStyle({ type: 'automatic' }),
   frame({ maxWidth: Infinity, maxHeight: Infinity }),
 ];
 
-export function WorkspaceNavigator({
-  selected,
-  onSelect,
-  dark,
-  children,
-}: WorkspaceTabsProps) {
+export function WorkspaceNavigator({ selected, onSelect, dark, renderTab }: WorkspaceTabsProps) {
   const palette = usePalette();
   return (
     <Host
@@ -53,11 +33,8 @@ export function WorkspaceNavigator({
           <TabView.Tab key={id} value={id} label={label} systemImage={symbol}>
             <Group modifiers={[ignoreSafeArea({ regions: 'container', edges: 'bottom' })]}>
               <RNHostView>
-                <View
-                  collapsable={false}
-                  style={{ flex: 1, backgroundColor: palette.background }}
-                >
-                  {selected === id ? children : null}
+                <View collapsable={false} style={{ flex: 1, backgroundColor: palette.background }}>
+                  {renderTab(id)}
                 </View>
               </RNHostView>
             </Group>

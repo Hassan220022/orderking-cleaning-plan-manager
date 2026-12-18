@@ -2,6 +2,29 @@
 
 A QR-based cleaning workflow with an Expo staff app, a Fastify API, and a React admin dashboard. Staff scan assigned rooms, keep pending cleanings when connectivity drops, and sync automatically when it returns. Managers assign schedules, review missed cleanings and proof photos, and export room-level evidence.
 
+## Demo recordings
+
+1. [English connected walkthrough (4:30)](https://drive.google.com/file/d/1ObxoruxTsa4X7GVPC3W4acN9HjJDB7OB/view?usp=drivesdk)
+2. [English Backend Strength Showcase (2:30)](https://drive.google.com/file/d/1eDoMs74QKFxPFgm9YlGPSu7hg-Ya9BKF/view?usp=drivesdk)
+
+The walkthrough follows a single cleaning from the door QR to the admin proof trail and a CSV/PDF export. The Backend Strength Showcase replays the same client UUID to show idempotent acceptance, audit verification and one canonical proof record.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Staff["Expo staff app (iOS, Android, web)"] -->|"queued scans, refresh token"| API["Fastify + TypeScript API"]
+  Admin["React admin dashboard"] -->|"REST, live invalidations"| API
+  API --> Auth["Supabase Auth"]
+  API --> DB["Postgres with RLS"]
+  DB --> Audit["Hash-chained audit trigger"]
+  API --> Storage["Private proof storage (signed URLs)"]
+  DB --> Realtime["Supabase Realtime"]
+  Realtime -.->|"scans, rooms, cleaning_schedules"| Admin
+```
+
+The API is the only holder of the Supabase publishable key; no service-role key ships to any client. Every scan is written through one transactional RPC that also appends the audit event.
+
 ## Project layout
 
 | Component | Role | Setup |
@@ -11,29 +34,80 @@ A QR-based cleaning workflow with an Expo staff app, a Fastify API, and a React 
 | `dashboard/` | Rooms, printable QR codes, schedules, proof trail | [Dashboard guide](dashboard/README.md) |
 | `tests/` | Connected browser verification and proof-export checks | [Test guide](tests/README.md) |
 
+## Demo accounts
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Cleaning staff (mobile app) | `cleaner@cleaning.example` | Seeded demo password, shared privately |
+| Administrator (dashboard) | `admin@cleaning.example` | Seeded demo password, shared privately |
+
+The seed renders both accounts with distinct 16–72 byte passwords you choose locally (`npm run seed:render` in `backend/`); no password is committed to this repository. Existing credentials are never rotated when the seed is reapplied.
+
 ## Run locally
 
-1. Use Node.js 24 LTS. Run `npm ci` in each application and copy its `.env.example` as described in the setup guide.
-2. Create a dedicated Supabase environment for the application. Apply the [migrations](backend/supabase/migrations/), then [load the synthetic fixtures](backend/README.md#demo-fixtures). They include 10 rooms across two floors, schedules, seven days of scan history, and a missed cleaning.
-3. Start the API on port **4100**, then the dashboard and Expo app. Use your computer's LAN address on a physical phone, `localhost` on an iOS Simulator, or `10.0.2.2` on a standard Android emulator.
-4. Use the seeded staff and admin accounts. Existing demo credentials are provided privately to the intended reviewer; fresh installations generate their own distinct demo passwords. Never commit active environment files, passwords, or exported proof data.
+Prerequisites: Node.js 24 LTS and a dedicated Supabase project for this app.
+
+```sh
+# 1. Tooling at the repository root (Biome formatter and linter)
+npm ci
+
+# 2. Application dependencies
+(cd backend && npm ci)
+(cd dashboard && npm ci)
+(cd mobile && npm ci)
+
+# 3. Environment files
+cp backend/.env.example backend/.env
+cp dashboard/.env.example dashboard/.env.local
+cp mobile/.env.example mobile/.env.local
+```
+
+Fill in the values from your Supabase project:
+
+- `backend/.env`: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (publishable or legacy anon key only).
+- `dashboard/.env.local`: `VITE_API_URL=http://localhost:4100`, plus `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to receive live updates.
+- `mobile/.env.local`: `EXPO_PUBLIC_API_URL=http://localhost:4100/` for the iOS Simulator; use your Mac's LAN address for a physical phone and `http://10.0.2.2:4100/` for the Android emulator.
+
+Apply the SQL files in `backend/supabase/migrations/` in filename order, then render and run the seed as described in the [backend guide](backend/README.md#demo-fixtures). Start each app in its own terminal:
+
+```sh
+(cd backend && npm run dev)                 # API on http://localhost:4100
+(cd dashboard && npm run dev -- --port 5174) # Admin dashboard on http://localhost:5174
+(cd mobile && npm start)                     # Expo staff app (press i for the iOS Simulator)
+```
+
+## Verification
+
+Run every gate locally; CI runs the same commands on each push and pull request.
+
+```sh
+# Repository root: formatting and lint (Biome)
+npm run format:check
+npm run lint
+
+# Backend: types, production build, API + embedded Postgres tests
+(cd backend && npm run typecheck && npm run build && npm test)
+
+# Dashboard: types, production build, unit tests, Playwright end-to-end tests
+(cd dashboard && npm run typecheck && npm run build && npm run test:unit)
+(cd dashboard && npx playwright install chromium && npm test)
+
+# Mobile: types, Expo web export, queue and session unit tests
+(cd mobile && npm run typecheck && npm run export:web && npm test)
+
+# Per-application formatting and lint
+(cd backend && npm run format:check && npm run lint)
+(cd dashboard && npm run format:check && npm run lint)
+(cd mobile && npm run format:check && npm run lint)
+```
+
+Observed results and the checklist for manual, hosted and device checks are in [verification results](docs/VERIFICATION.md) and the [acceptance checklist](docs/ACCEPTANCE.md). The [connected browser test](tests/README.md) runs the API, dashboard and an Expo web export together; the [API smoke test](scripts/smoke.mjs) is read-only unless you opt into mutations with demo credentials. To assemble a source-only ZIP, run `bash scripts/package-source.sh`.
 
 ## How a scan becomes proof
 
 1. An admin assigns a room schedule and generates its printable QR.
 2. Staff read the QR, optionally complete a checklist or attach a photo, and save. A scan saved offline has a persistent client UUID and appears as pending until the server acknowledges it.
-3. On reconnect, the app retries the same UUID. The API checks the assignment and captured time, records eligible late cleanings as late, and prevents a duplicate for that schedule occurrence. Capture and sync times are stored separately.
-4. An admin filters the proof trail and exports CSV or PDF. Photos are in a private bucket and are accessed through expiring signed URLs. The append-only audit hash chain detects inconsistencies in recorded event history.
+3. On reconnect, the app retries the same UUID with the original capture time. The API checks the assignment and captured time, records eligible late cleanings as late, and prevents a duplicate for that schedule occurrence. Capture and sync times are stored separately.
+4. An admin filters the proof trail and exports CSV or PDF. Photos live in a private bucket and are served through five-minute signed URLs. The append-only audit hash chain detects inconsistencies in recorded event history.
 
-A QR identifies a room but cannot prove physical presence or that cleaning took place. An audit chain makes tampering evident under normal database permissions; it does not protect against unrestricted database administrators rewriting the entire chain.
-
-## Verification
-
-See [verification results](docs/VERIFICATION.md), the [acceptance checklist](docs/ACCEPTANCE.md), and the [connected browser test](tests/README.md). The [API smoke test](scripts/smoke.mjs) is read-only unless explicitly opted into mutations with synthetic credentials. To assemble a source-only ZIP, run `bash scripts/package-source.sh`.
-
-## Demo recordings
-
-1. [English connected walkthrough (4:30)](https://drive.google.com/file/d/1ObxoruxTsa4X7GVPC3W4acN9HjJDB7OB/view?usp=drivesdk)
-2. [English Backend Strength Showcase (2:30)](https://drive.google.com/file/d/1eDoMs74QKFxPFgm9YlGPSu7hg-Ya9BKF/view?usp=drivesdk)
-
-The English walkthrough (4–5 minutes) and separate Backend Strength Showcase (2–3 minutes) are intended to demonstrate the workflow and its design choices. The connected browser run decoded a real QR image, queued a scan while Chromium was offline, and verified the same record after automatic sync. It did not test a physical phone's camera or airplane mode. See the [recording guide](docs/RECORDING.md) for the native walkthrough procedure.
+The walkthrough and backend guide describe the security boundaries in more depth; the root README stays focused on verified capabilities.

@@ -41,5 +41,6 @@ export type WorkspaceTabsProps = {
   selected: WorkspaceTab;
   onSelect: (tab: WorkspaceTab) => void;
   dark: boolean;
-  children: ReactElement;
+  /** Every tab stays mounted so scroll position, filters and forms survive switches. */
+  renderTab: (tab: WorkspaceTab) => ReactElement;
 };

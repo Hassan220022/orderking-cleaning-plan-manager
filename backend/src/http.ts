@@ -40,14 +40,20 @@ export function upstreamUnavailable(error?: ProviderError | null) {
   );
 }
 
+/**
+ * PostgREST answers 416 / PGRST103 when a page starts past the last row,
+ * which can also happen on an exact multiple of the page size. Callers treat
+ * that as an empty page instead of surfacing a server error.
+ */
+export function isRangeUnsatisfiable(error?: ProviderError | null) {
+  return !!error && (error.code === 'PGRST103' || Number(error.status) === 416);
+}
+
 export function cleanError(statusCode: number, message: string) {
   return { statusCode, error: errorNames[statusCode] ?? 'Error', message };
 }
 
-export function parse<T extends z.ZodType>(
-  schema: T,
-  input: unknown,
-): z.output<T> {
+export function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
   const output = schema.safeParse(input);
   if (!output.success) {
     const errors = output.error.issues
@@ -91,18 +97,16 @@ export function dbError(
     ];
     throw new HttpError(
       400,
-      approved.some((x) => raw.startsWith(x))
-        ? raw
-        : 'The supplied details are invalid.',
+      approved.some((x) => raw.startsWith(x)) ? raw : 'The supplied details are invalid.',
     );
   }
-  if (
-    ['23514', '23503', '22P02', '22007', '22008'].includes(error.code ?? '')
-  ) {
+  if (error.code === 'PGRST103' || Number(error.status) === 416) {
+    throw new HttpError(416, 'The requested page is outside the available records.');
+  }
+  if (['23514', '23503', '22P02', '22007', '22008'].includes(error.code ?? '')) {
     throw new HttpError(400, 'The supplied details violate a data rule.');
   }
-  if (error.code === 'PGRST301' || error.status === 401)
-    throw new HttpError(401, 'Sign in again.');
+  if (error.code === 'PGRST301' || error.status === 401) throw new HttpError(401, 'Sign in again.');
   throw new HttpError(502, fallback);
 }
 
@@ -125,4 +129,10 @@ export function rows(data: unknown): Row[] {
 
 export function timedLimits(max: number) {
   return { rateLimit: { max, timeWindow: '1 minute' } };
+}
+
+/** Combine an optional caller signal with a hard upstream timeout. */
+export function timeoutSignal(timeoutMs: number, signal?: AbortSignal) {
+  const limit = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, limit]) : limit;
 }

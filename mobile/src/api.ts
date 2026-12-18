@@ -1,22 +1,33 @@
-import type {
-  Profile,
-  Room,
-  Scan,
-  ScanInput,
-  Session,
-  Photo,
-  RoomIdentity,
-} from './domain';
+import type { Photo, Profile, Room, RoomIdentity, Scan, ScanInput, Session } from './domain';
 import { cleanRoom } from './domain';
+
 const BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 function timeout(value: string | undefined, fallback: number) {
   const ms = Number(value);
-  return value && Number.isFinite(ms)
-    ? Math.min(90000, Math.max(5000, ms))
-    : fallback;
+  return value && Number.isFinite(ms) ? Math.min(90000, Math.max(5000, ms)) : fallback;
 }
 const NORMAL_TIMEOUT = timeout(process.env.EXPO_PUBLIC_API_TIMEOUT_MS, 30000);
 const SYNC_TIMEOUT = timeout(process.env.EXPO_PUBLIC_SYNC_TIMEOUT_MS, 45000);
+
+/** Difference between the API server clock and the device clock, in milliseconds. */
+let serverOffsetMs = 0;
+
+/** Clock-safe "now": compare expiry against the server-adjusted time. */
+export function now() {
+  return Date.now() + serverOffsetMs;
+}
+
+export function resetServerClock() {
+  serverOffsetMs = 0;
+}
+
+function syncServerClock(response: Response) {
+  const header = response.headers.get('date');
+  if (!header) return;
+  const serverTime = Date.parse(header);
+  if (Number.isFinite(serverTime)) serverOffsetMs = serverTime - Date.now();
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -34,22 +45,12 @@ const extractArray = (v: unknown, keys: string[]): unknown[] => {
   for (const k of keys) if (Array.isArray(r[k])) return r[k] as unknown[];
   return [];
 };
-async function call<T>(
-  path: string,
-  method = 'GET',
-  token?: string,
-  body?: unknown,
-): Promise<T> {
-  if (!BASE)
-    throw new ApiError(0, 'Set EXPO_PUBLIC_API_URL before opening the app.');
+async function call<T>(path: string, method = 'GET', token?: string, body?: unknown): Promise<T> {
+  if (!BASE) throw new ApiError(0, 'Set EXPO_PUBLIC_API_URL before opening the app.');
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
-    path === '/scans/sync'
-      ? SYNC_TIMEOUT
-      : path === '/scans/resolve'
-        ? 8000
-        : NORMAL_TIMEOUT,
+    path === '/scans/sync' ? SYNC_TIMEOUT : path === '/scans/resolve' ? 8000 : NORMAL_TIMEOUT,
   );
   try {
     const response = await fetch(BASE + path, {
@@ -62,24 +63,24 @@ async function call<T>(
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
+    syncServerClock(response);
     const data: unknown = await response.json().catch(() => null);
-    if (!response.ok)
+    if (!response.ok) {
       throw new ApiError(
         response.status,
         String(asRec(data).message ?? `Request failed (${response.status})`),
       );
+    }
     return data as T;
   } catch (e) {
     if (e instanceof ApiError) throw e;
-    if (controller.signal.aborted)
+    if (controller.signal.aborted) {
       throw new ApiError(
         408,
         'The server took too long. Your saved scans will retry automatically.',
       );
-    throw new ApiError(
-      0,
-      'Can’t reach the server. Check your connection and try again.',
-    );
+    }
+    throw new ApiError(0, 'Can’t reach the server. Check your connection and try again.');
   } finally {
     clearTimeout(timer);
   }
@@ -107,41 +108,50 @@ function parseProfile(data: unknown): Profile | null {
     role: p.role === 'admin' ? 'admin' : 'staff',
   };
 }
+function optionalToken(...values: unknown[]) {
+  return values.find((value): value is string => typeof value === 'string' && value.length > 0);
+}
+/** Server-adjusted expiry in milliseconds; `expires_at` wins over a relative TTL. */
+export function expiryFrom(expiresAt: unknown, expiresIn: unknown) {
+  const exp = Number(expiresAt ?? 0);
+  if (exp > 0) return exp > 1e12 ? exp : exp * 1000;
+  const ttl = Number(expiresIn ?? 3600);
+  return now() + ttl * 1000;
+}
 async function toSession(input: unknown): Promise<Session | null> {
-  const r = asRec(input),
-    s = asRec(r.session ?? r);
-  const token =
-    s.access_token ?? s.accessToken ?? r.token ?? r.accessToken ?? r.jwt;
+  const r = asRec(input);
+  const s = asRec(r.session ?? r);
+  const token = optionalToken(s.access_token, s.accessToken, r.token, r.accessToken, r.jwt);
   if (typeof token !== 'string') return null;
-  const exp = Number(s.expires_at ?? s.expiresAt ?? r.expires_at ?? 0);
-  const ttl = Number(s.expires_in ?? r.expires_in ?? 3600);
-  const expiresAt =
-    exp > 0 ? (exp > 1e12 ? exp : exp * 1000) : Date.now() + ttl * 1000;
+  const expiresAt = expiryFrom(
+    s.expires_at ?? s.expiresAt ?? r.expires_at,
+    s.expires_in ?? r.expires_in,
+  );
+  const refreshToken = optionalToken(
+    s.refresh_token,
+    s.refreshToken,
+    r.refresh_token,
+    r.refreshToken,
+  );
   const profile =
     parseProfile(r.profile ?? r.user ?? s.user) ??
     parseProfile(await call('/auth/me', 'GET', token));
   if (!profile) throw new ApiError(500, 'Could not load your profile.');
-  return { token, expiresAt, profile };
+  return { token, expiresAt, profile, ...(refreshToken ? { refreshToken } : {}) };
 }
 export const api = {
   signIn: (email: string, password: string) =>
     call('/auth/login', 'POST', undefined, { email, password }).then(toSession),
+  refresh: (refreshToken: string) =>
+    call('/auth/refresh', 'POST', undefined, { refresh_token: refreshToken }).then(toSession),
   register: (name: string, email: string, password: string) =>
-    call('/auth/register', 'POST', undefined, { name, email, password }).then(
-      toSession,
-    ),
-  forgot: (email: string) =>
-    call('/auth/forgot-password', 'POST', undefined, { email }),
+    call('/auth/register', 'POST', undefined, { name, email, password }).then(toSession),
+  forgot: (email: string) => call('/auth/forgot-password', 'POST', undefined, { email }),
   reset: (email: string, code: string, password: string) =>
     call('/auth/reset-password', 'POST', undefined, { email, code, password }),
-  me: (token: string) =>
-    call('/auth/me', 'GET', token).then((v) => parseProfile(v)),
+  me: (token: string) => call('/auth/me', 'GET', token).then((v) => parseProfile(v)),
   rooms: async (token: string) =>
-    extractArray(await call('/rooms/my', 'GET', token), [
-      'rooms',
-      'items',
-      'data',
-    ])
+    extractArray(await call('/rooms/my', 'GET', token), ['rooms', 'items', 'data'])
       .map(cleanRoom)
       .filter((r): r is Room => r !== null),
   history: async (token: string, page: number) => {
@@ -160,11 +170,8 @@ export const api = {
     };
   },
   resolveQr: async (token: string, qr_token: string, scanned_at: string) =>
-    resolveRoomIdentity(
-      await call('/scans/resolve', 'POST', token, { qr_token, scanned_at }),
-    ),
-  sync: (token: string, input: ScanInput[]) =>
-    call('/scans/sync', 'POST', token, { scans: input }),
+    resolveRoomIdentity(await call('/scans/resolve', 'POST', token, { qr_token, scanned_at })),
+  sync: (token: string, input: ScanInput[]) => call('/scans/sync', 'POST', token, { scans: input }),
   photo: (token: string, id: string, photo: Photo) =>
     call(`/scans/${encodeURIComponent(id)}/photo`, 'POST', token, {
       base64: photo.data,
@@ -178,10 +185,7 @@ export function resolveRoomIdentity(
   const info = asRec(data);
   const id = info.room_id;
   if (typeof id !== 'string') return undefined;
-  const name =
-    typeof info.room_name === 'string'
-      ? info.room_name.trim()
-      : roomNames?.get(id);
+  const name = typeof info.room_name === 'string' ? info.room_name.trim() : roomNames?.get(id);
   if (!name) return undefined;
   return {
     id,
@@ -233,24 +237,15 @@ export function syncOutcome(
     const room = resolveRoomIdentity(row.scan, roomNames);
     return { ok: true, retry: false, ...(room ? { room } : {}) };
   }
-  const code = Number(
-    row.statusCode ?? row.status_code ?? asRec(row.error).statusCode ?? 0,
-  );
+  const code = Number(row.statusCode ?? row.status_code ?? asRec(row.error).statusCode ?? 0);
   const message = String(
     row.message ??
       asRec(row.error).message ??
-      (typeof row.error === 'string'
-        ? row.error
-        : 'The server did not accept this scan.'),
+      (typeof row.error === 'string' ? row.error : 'The server did not accept this scan.'),
   );
   return {
     ok: false,
-    retry:
-      row.retryable === true ||
-      code === 408 ||
-      code === 425 ||
-      code === 429 ||
-      code >= 500,
+    retry: row.retryable === true || code === 408 || code === 425 || code === 429 || code >= 500,
     error: message,
   };
 }

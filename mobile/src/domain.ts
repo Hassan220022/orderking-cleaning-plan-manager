@@ -1,6 +1,11 @@
 export type Role = 'staff' | 'admin';
 export type Profile = { id: string; name: string; email?: string; role: Role };
-export type Session = { token: string; expiresAt: number; profile: Profile };
+export type Session = {
+  token: string;
+  refreshToken?: string;
+  expiresAt: number;
+  profile: Profile;
+};
 export type RoomStatus = 'due' | 'done' | 'overdue';
 export type Room = {
   id: string;
@@ -64,19 +69,12 @@ export function parseQR(raw: string): string | null {
     return null;
   }
 }
-export function matches(
-  room: Room,
-  query: string,
-  floor: string,
-  status: string,
-): boolean {
+export function matches(room: Room, query: string, floor: string, status: string): boolean {
   return (
     (floor === 'All' || room.floor === floor) &&
     (status === 'All' || status.toLowerCase() === room.status) &&
     (query.trim() === '' ||
-      `${room.name} ${room.floor}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()))
+      `${room.name} ${room.floor}`.toLowerCase().includes(query.trim().toLowerCase()))
   );
 }
 export function labelTime(input: string) {
@@ -108,10 +106,7 @@ export function formatScanTime(input: string) {
 export function cleanRoom(input: unknown): Room | null {
   if (!input || typeof input !== 'object') return null;
   const r = input as Record<string, unknown>;
-  const src =
-    r.room && typeof r.room === 'object'
-      ? (r.room as Record<string, unknown>)
-      : r;
+  const src = r.room && typeof r.room === 'object' ? (r.room as Record<string, unknown>) : r;
   const v = String(r.status ?? r.due_status ?? 'due').toLowerCase();
   const id = src.id ?? r.room_id;
   if (typeof id !== 'string' || typeof src.name !== 'string') return null;
@@ -125,13 +120,9 @@ export function cleanRoom(input: unknown): Room | null {
         : v === 'overdue' || v === 'missed'
           ? 'overdue'
           : 'due',
-    window_start: String(
-      r.window_starts_at ?? r.window_start ?? r.planned_start ?? '',
-    ),
+    window_start: String(r.window_starts_at ?? r.window_start ?? r.planned_start ?? ''),
     window_end: String(r.window_ends_at ?? r.window_end ?? r.planned_end ?? ''),
-    ...(typeof src.description === 'string'
-      ? { description: src.description }
-      : {}),
+    ...(typeof src.description === 'string' ? { description: src.description } : {}),
   };
 }
 export function dayKey(now = new Date()): string {
@@ -141,9 +132,7 @@ export function dayKey(now = new Date()): string {
     month: '2-digit',
     day: '2-digit',
   }).formatToParts(now);
-  return ['year', 'month', 'day']
-    .map((k) => pts.find((p) => p.type === k)?.value || '')
-    .join('-');
+  return ['year', 'month', 'day'].map((k) => pts.find((p) => p.type === k)?.value || '').join('-');
 }
 export function previewChecklists() {
   return ['Surfaces wiped', 'Bins emptied', 'Floor cleaned'] as const;

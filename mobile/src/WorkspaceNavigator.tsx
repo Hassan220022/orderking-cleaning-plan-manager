@@ -1,23 +1,25 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Copy, Glyph, usePalette } from './ui';
-import { workspaceTabs, type WorkspaceTabsProps } from './workspaceTabs';
+import { type WorkspaceTabsProps, workspaceTabs } from './workspaceTabs';
 
-export function WorkspaceNavigator({
-  selected,
-  onSelect,
-  children,
-}: WorkspaceTabsProps) {
+export function WorkspaceNavigator({ selected, onSelect, renderTab }: WorkspaceTabsProps) {
   const palette = usePalette();
   return (
     <>
-      {children}
+      {workspaceTabs.map((tab) => (
+        <View
+          key={tab.id}
+          accessibilityElementsHidden={selected !== tab.id}
+          importantForAccessibility={selected === tab.id ? 'auto' : 'no-hide-descendants'}
+          style={{ flex: 1, display: selected === tab.id ? 'flex' : 'none' }}
+        >
+          {renderTab(tab.id)}
+        </View>
+      ))}
       <View
         accessibilityRole="tablist"
         accessibilityLabel="Navigation"
-        style={[
-          styles.bar,
-          { backgroundColor: palette.surface, borderTopColor: palette.line },
-        ]}
+        style={[styles.bar, { backgroundColor: palette.surface, borderTopColor: palette.line }]}
       >
         {workspaceTabs.map((tab) => {
           const active = selected === tab.id;
@@ -32,11 +34,7 @@ export function WorkspaceNavigator({
               onPress={() => onSelect(tab.id)}
               style={styles.tab}
             >
-              <Glyph
-                name={tab.icon}
-                color={active ? palette.brand : palette.ink}
-                size={22}
-              />
+              <Glyph name={tab.icon} color={active ? palette.brand : palette.ink} size={22} />
               <Copy
                 kind="small"
                 color={active ? palette.brand : palette.ink}

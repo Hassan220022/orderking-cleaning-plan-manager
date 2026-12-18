@@ -1,17 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { api, failure } from './api';
 import type { Session } from './domain';
-import {
-  Box,
-  Button,
-  Copy,
-  Field,
-  Glyph,
-  Notice,
-  layout,
-  usePalette,
-} from './ui';
+import { Box, Button, Copy, Field, Glyph, layout, Notice, usePalette } from './ui';
+
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 export function Auth({
   onAuth,
@@ -64,11 +56,7 @@ export function Auth({
       return;
     }
     if (active !== 'forgot' && password.length < (active === 'login' ? 1 : 8)) {
-      setError(
-        active === 'login'
-          ? 'Enter your password.'
-          : 'Use at least 8 characters.',
-      );
+      setError(active === 'login' ? 'Enter your password.' : 'Use at least 8 characters.');
       return;
     }
     setBusy(true);
@@ -78,9 +66,7 @@ export function Auth({
       if (active === 'forgot') {
         await api.forgot(address);
         switchTo('reset');
-        setMessage(
-          'If your account can receive email, a reset code is on its way.',
-        );
+        setMessage('If your account can receive email, a reset code is on its way.');
       } else if (active === 'reset') {
         await api.reset(address, code.trim(), password);
         switchTo('login');
@@ -91,15 +77,11 @@ export function Auth({
             ? await api.register(name.trim(), address, password)
             : await api.signIn(address, password);
         if (session?.profile.role === 'admin')
-          setError(
-            'This is the staff app. Sign in as cleaning staff or use the admin dashboard.',
-          );
+          setError('This is the staff app. Sign in as cleaning staff or use the admin dashboard.');
         else if (session) await onAuth(session);
         else if (active === 'register') {
           switchTo('login');
-          setMessage(
-            'Account created. Confirm your email if prompted, then sign in.',
-          );
+          setMessage('Account created. Confirm your email if prompted, then sign in.');
         } else setError('The server did not return a valid session.');
       }
     } catch (e) {
@@ -189,9 +171,7 @@ export function Auth({
               onChangeText={setPassword}
               secureTextEntry
               textContentType={active === 'login' ? 'password' : 'newPassword'}
-              autoComplete={
-                active === 'login' ? 'current-password' : 'new-password'
-              }
+              autoComplete={active === 'login' ? 'current-password' : 'new-password'}
               onSubmitEditing={() => {
                 void submit();
               }}
@@ -218,18 +198,10 @@ export function Auth({
           {active === 'login' ? (
             <View style={layout.row}>
               <View style={{ flex: 1 }}>
-                <Button
-                  label="Register"
-                  mode="light"
-                  onPress={() => switchTo('register')}
-                />
+                <Button label="Register" mode="light" onPress={() => switchTo('register')} />
               </View>
               <View style={{ flex: 1 }}>
-                <Button
-                  label="Forgot password"
-                  mode="light"
-                  onPress={() => switchTo('forgot')}
-                />
+                <Button label="Forgot password" mode="light" onPress={() => switchTo('forgot')} />
               </View>
             </View>
           ) : (
@@ -241,11 +213,7 @@ export function Auth({
                   onPress={() => switchTo('reset')}
                 />
               ) : null}
-              <Button
-                label="Back to sign in"
-                mode="light"
-                onPress={() => switchTo('login')}
-              />
+              <Button label="Back to sign in" mode="light" onPress={() => switchTo('login')} />
             </>
           )}
         </Box>

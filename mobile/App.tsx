@@ -1,83 +1,83 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { randomUUID } from 'expo-crypto';
+import * as Network from 'expo-network';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  View,
   useColorScheme,
+  View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
-import { randomUUID } from 'expo-crypto';
-import * as Network from 'expo-network';
 import { Auth } from './src/Auth';
-import { WorkspaceNavigator } from './src/WorkspaceNavigator';
-import type { WorkspaceTab } from './src/workspaceTabs';
+import { ApiError, api, failure, isRetryable, now, syncOutcome } from './src/api';
 import {
-  HistoryScreen,
-  ProfileScreen,
-  RoomScreen,
-  ScanScreen,
-  ScanReceiptScreen,
-  type ThemeMode,
-} from './src/Screens';
-import { ApiError, api, failure, isRetryable, syncOutcome } from './src/api';
-import {
-  parseQR,
   type Pending,
   type Photo,
+  parseQR,
   type Receipt,
   type Room,
   type RoomIdentity,
   type Scan,
   type Session,
 } from './src/domain';
+import { HistoryScreen } from './src/HistoryScreen';
+import { ProfileScreen, type ThemeMode } from './src/ProfileScreen';
 import {
   applyQueueChange,
   pendingStore,
+  type QueueChange,
   syncPending,
   updateReceipt,
-  type QueueChange,
 } from './src/queue';
-import {
-  cacheRooms,
-  loadSession,
-  readRooms,
-  saveSession,
-  storage,
-} from './src/storage';
-import {
-  cancelReminders,
-  planReminders,
-  reminderKey,
-  requestReminders,
-} from './src/reminders';
+import { RoomsScreen } from './src/RoomsScreen';
+import { cancelReminders, planReminders, reminderKey, requestReminders } from './src/reminders';
+import { ScanReceiptScreen, ScanScreen } from './src/ScanScreen';
+import { cacheRooms, loadSession, readRooms, saveSession, storage } from './src/storage';
 import {
   Button,
   Copy,
+  dayPalette,
   Glyph,
+  layout,
   Notice,
+  nightPalette,
   PaletteContext,
   Skeleton,
-  dayPalette,
-  layout,
-  nightPalette,
   usePalette,
 } from './src/ui';
+import { WorkspaceNavigator } from './src/WorkspaceNavigator';
+import type { WorkspaceTab } from './src/workspaceTabs';
+
 const themeKey = 'cleanplan:v1:theme';
+const SESSION_EXPIRED = 'Your session expired. Sign in again to sync saved scans.';
+
 function onlineFrom(x: Network.NetworkState) {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined')
-    return navigator.onLine;
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined') return navigator.onLine;
   return x.isConnected !== false && x.isInternetReachable !== false;
 }
+
+/** Ask before signing out; queued scans stay on the device for the same account. */
+function confirmSignOut(onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    if (
+      typeof window === 'undefined' ||
+      window.confirm('Sign out of Cleaning Plan on this device?')
+    ) {
+      onConfirm();
+    }
+    return;
+  }
+  Alert.alert('Sign out?', 'Saved scans stay on this device for this account.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Sign out', style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
 function Workspace({
   session,
   signOut,
@@ -91,60 +91,55 @@ function Workspace({
 }) {
   const p = usePalette();
   const [tab, setTab] = useState<WorkspaceTab>('rooms');
-  const [rooms, setRooms] = useState<Room[]>([]),
-    [roomsLoading, setRoomsLoading] = useState(true),
-    [roomsError, setRoomsError] = useState('');
-  const [history, setHistory] = useState<Scan[]>([]),
-    [histLoading, setHistLoading] = useState(false),
-    [histError, setHistError] = useState(''),
-    [histMore, setHistMore] = useState(false),
-    [page, setPage] = useState(1);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomsLoading, setRoomsLoading] = useState(true);
+  const [roomsError, setRoomsError] = useState('');
+  const [history, setHistory] = useState<Scan[]>([]);
+  const [histLoading, setHistLoading] = useState(false);
+  const [histError, setHistError] = useState('');
+  const [histMore, setHistMore] = useState(false);
+  const [page, setPage] = useState(1);
   const [online, setOnline] = useState(
-    Platform.OS === 'web' && typeof navigator !== 'undefined'
-      ? navigator.onLine
-      : true,
+    Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [pending, setPending] = useState<Pending[]>([]);
-  const [queueReady, setQueueReady] = useState(false),
-    [syncing, setSyncing] = useState(false),
-    [queueError, setQueueError] = useState(''),
-    [syncError, setSyncError] = useState('');
+  const [queueReady, setQueueReady] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [queueError, setQueueError] = useState('');
+  const [syncError, setSyncError] = useState('');
   const pendingRef = useRef<Pending[]>([]);
-  const [receipt, setReceipt] = useState<Receipt | null>(null),
-    [roomIdentity, setRoomIdentity] = useState<RoomIdentity>(),
-    [resolving, setResolving] = useState(false);
-  const [rawToken, setToken] = useState<string | null>(null),
-    [invalid, setInvalid] = useState(false),
-    [scanErr, setScanErr] = useState(''),
-    [scanBusy, setScanBusy] = useState(false),
-    [scanKey, setScanKey] = useState(0);
-  const [reminders, setReminders] = useState(false),
-    [setting, setSetting] = useState(false),
-    [prefsError, setPrefsError] = useState('');
-  const scanIdentity = useRef<{ scan_id: string; scanned_at: string } | null>(
-    null,
-  );
-  const onlineRef = useRef(online),
-    roomsRef = useRef(rooms);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [roomIdentity, setRoomIdentity] = useState<RoomIdentity>();
+  const [resolving, setResolving] = useState(false);
+  const [rawToken, setToken] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [scanErr, setScanErr] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanKey, setScanKey] = useState(0);
+  const [reminders, setReminders] = useState(false);
+  const [setting, setSetting] = useState(false);
+  const [prefsError, setPrefsError] = useState('');
+  const scanIdentity = useRef<{ scan_id: string; scanned_at: string } | null>(null);
+  const onlineRef = useRef(online);
+  const roomsRef = useRef(rooms);
+  const wasOnline = useRef(online);
   onlineRef.current = online;
   roomsRef.current = rooms;
-  const syncLock = useRef(false),
-    confirmLock = useRef(false),
-    mounted = useRef(true),
-    roomSeq = useRef(0),
-    histSeq = useRef(0);
-  const store = useMemo(
-    () => pendingStore(storage, session.profile.id),
-    [session.profile.id],
-  );
-  const live = useCallback(
-    () => mounted.current && Date.now() < session.expiresAt,
-    [session.expiresAt],
-  );
+  const syncLock = useRef(false);
+  const confirmLock = useRef(false);
+  const mounted = useRef(true);
+  const roomSeq = useRef(0);
+  const histSeq = useRef(0);
+  const store = useMemo(() => pendingStore(storage, session.profile.id), [session.profile.id]);
+  const live = useCallback(() => mounted.current && now() < session.expiresAt, [session.expiresAt]);
   const expired = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) {
-        signOut('Your session expired. Sign in again to sync saved scans.');
+        signOut(SESSION_EXPIRED);
+        return true;
+      }
+      if (err instanceof ApiError && err.status === 403) {
+        signOut('Your account no longer has cleaning staff access. Sign in again.');
         return true;
       }
       return false;
@@ -160,8 +155,7 @@ function Workspace({
       setPending(rows);
       setQueueReady(true);
     } catch {
-      if (mounted.current)
-        setQueueError('Could not open saved scans. Try loading them again.');
+      if (mounted.current) setQueueError('Could not open saved scans. Try loading them again.');
     }
   }, [store]);
   const applyChange = useCallback((change: QueueChange) => {
@@ -181,15 +175,15 @@ function Workspace({
       void cacheRooms(session.profile.id, result).catch(() => {});
       void planReminders(session.profile.id, result).catch(() => {});
     } catch (err) {
-      if (!expired(err) && live() && version === roomSeq.current)
+      if (!expired(err) && live() && version === roomSeq.current) {
         setRoomsError(
           isRetryable(err)
             ? 'Can’t refresh rooms. Previously loaded rooms are shown if available.'
             : failure(err),
         );
+      }
     } finally {
-      if (mounted.current && version === roomSeq.current)
-        setRoomsLoading(false);
+      if (mounted.current && version === roomSeq.current) setRoomsLoading(false);
     }
   }, [session.token, session.profile.id, expired, live]);
   const refreshHistory = useCallback(
@@ -203,20 +197,14 @@ function Workspace({
         setHistory((previous) =>
           index === 1
             ? result.rows
-            : [
-                ...new Map(
-                  [...previous, ...result.rows].map((x) => [x.id, x]),
-                ).values(),
-              ],
+            : [...new Map([...previous, ...result.rows].map((x) => [x.id, x])).values()],
         );
         setPage(index);
         setHistMore(result.more);
       } catch (err) {
-        if (!expired(err) && live() && version === histSeq.current)
-          setHistError(failure(err));
+        if (!expired(err) && live() && version === histSeq.current) setHistError(failure(err));
       } finally {
-        if (mounted.current && version === histSeq.current)
-          setHistLoading(false);
+        if (mounted.current && version === histSeq.current) setHistLoading(false);
       }
     },
     [session.token, expired, live],
@@ -227,18 +215,10 @@ function Workspace({
         ? navigator.onLine
         : onlineRef.current;
     const snapshot = pendingRef.current;
-    if (
-      !live() ||
-      syncLock.current ||
-      !connected ||
-      !snapshot.some((item) => !item.error)
-    )
-      return;
+    if (!live() || syncLock.current || !connected || !snapshot.some((item) => !item.error)) return;
     syncLock.current = true;
     setSyncing(true);
-    const roomNames = new Map(
-      roomsRef.current.map((room) => [room.id, room.name]),
-    );
+    const roomNames = new Map(roomsRef.current.map((room) => [room.id, room.name]));
     try {
       const result = await syncPending(
         store,
@@ -248,10 +228,9 @@ function Workspace({
             try {
               return await api.photo(session.token, id, photo);
             } catch (e) {
-              if (expired(e))
-                return Promise.reject(
-                  new ApiError(0, 'Sign in again to sync proof.'),
-                );
+              if (expired(e)) {
+                return Promise.reject(new ApiError(0, 'Sign in again to sync proof.'));
+              }
               throw e;
             }
           },
@@ -276,15 +255,7 @@ function Workspace({
       syncLock.current = false;
       if (mounted.current) setSyncing(false);
     }
-  }, [
-    live,
-    store,
-    session.token,
-    expired,
-    refreshRooms,
-    refreshHistory,
-    applyChange,
-  ]);
+  }, [live, store, session.token, expired, refreshRooms, refreshHistory, applyChange]);
   useEffect(() => {
     mounted.current = true;
     void readRooms(session.profile.id)
@@ -309,28 +280,25 @@ function Workspace({
     void Network.getNetworkStateAsync()
       .then((x) => setOnline(onlineFrom(x)))
       .catch(() => {});
-    const network = Network.addNetworkStateListener((x) =>
-      setOnline(onlineFrom(x)),
-    );
+    const network = Network.addNetworkStateListener((x) => setOnline(onlineFrom(x)));
     const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        if (!live())
-          signOut('Your session expired. Sign in again to sync saved scans.');
-        else {
-          void Network.getNetworkStateAsync()
-            .then((x) => setOnline(onlineFrom(x)))
-            .catch(() => {});
-          void sendPending();
-        }
+      if (state !== 'active') return;
+      if (!live()) {
+        signOut(SESSION_EXPIRED);
+        return;
       }
+      // Returning to the app refreshes assignments and retries the offline queue.
+      void Network.getNetworkStateAsync()
+        .then((x) => setOnline(onlineFrom(x)))
+        .catch(() => {});
+      void refreshRooms();
+      void sendPending();
     });
     const onWeb = () => {
       if (typeof navigator !== 'undefined') setOnline(navigator.onLine);
     };
     const webPoll =
-      Platform.OS === 'web' && typeof window !== 'undefined'
-        ? setInterval(onWeb, 2000)
-        : null;
+      Platform.OS === 'web' && typeof window !== 'undefined' ? setInterval(onWeb, 2000) : null;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.addEventListener('online', onWeb);
       window.addEventListener('offline', onWeb);
@@ -344,7 +312,15 @@ function Workspace({
         window.removeEventListener('offline', onWeb);
       }
     };
-  }, [live, sendPending, signOut]);
+  }, [live, refreshRooms, sendPending, signOut]);
+  useEffect(() => {
+    // Connectivity restored: pull fresh assignments and flush the queue.
+    if (online && !wasOnline.current) {
+      void refreshRooms();
+      void sendPending();
+    }
+    wasOnline.current = online;
+  }, [online, refreshRooms, sendPending]);
   const hasPending = pending.some((item) => !item.error);
   const hasRejected = pending.some((item) => Boolean(item.error));
   useEffect(() => {
@@ -408,14 +384,7 @@ function Workspace({
     setToken(token);
   };
   async function confirm(checklist: Record<string, boolean>, photo?: Photo) {
-    if (
-      !rawToken ||
-      !scanIdentity.current ||
-      !queueReady ||
-      !live() ||
-      confirmLock.current
-    )
-      return;
+    if (!rawToken || !scanIdentity.current || !queueReady || !live() || confirmLock.current) return;
     confirmLock.current = true;
     setScanBusy(true);
     setScanErr('');
@@ -442,9 +411,7 @@ function Workspace({
         clearScan();
       }
     } catch (e) {
-      setScanErr(
-        `Could not save locally. Keep this screen open and try again. ${failure(e)}`,
-      );
+      setScanErr(`Could not save locally. Keep this screen open and try again. ${failure(e)}`);
     } finally {
       confirmLock.current = false;
       if (mounted.current) setScanBusy(false);
@@ -476,14 +443,150 @@ function Workspace({
     }
   }
   const count = pending.filter((x) => !x.error).length;
+  const renderTab = (which: WorkspaceTab) => (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      style={{ flex: 1 }}
+      // The iOS tab view lets content run under the floating tab bar, so the
+      // scrollable area keeps room for it at the end of the list.
+      contentContainerStyle={[
+        layout.page,
+        {
+          paddingTop: 14,
+          paddingBottom: Platform.OS === 'ios' ? 100 : layout.page.paddingBottom,
+        },
+      ]}
+      refreshControl={
+        which === 'rooms' || which === 'history' ? (
+          <RefreshControl
+            refreshing={which === 'rooms' ? roomsLoading : histLoading}
+            onRefresh={() => {
+              if (which === 'rooms') void refreshRooms();
+              else void refreshHistory();
+            }}
+            tintColor={p.brand}
+          />
+        ) : undefined
+      }
+    >
+      {queueError ? (
+        <>
+          <Notice message={queueError} tone="bad" />
+          <Button
+            label="Reload saved scans"
+            mode="light"
+            onPress={() => {
+              void loadQueue();
+            }}
+          />
+        </>
+      ) : null}
+      {syncError ? <Notice message={syncError} tone="bad" /> : null}
+      {hasRejected ? (
+        <View testID="scan-rejection-banner" style={{ gap: 6 }}>
+          <Notice
+            message="A saved scan or proof photo needs attention. See its reason in History."
+            tone="bad"
+          />
+          {which !== 'history' ? (
+            <Button
+              label="Review rejected scans"
+              mode="light"
+              onPress={() => navigate('history')}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {which === 'rooms' ? (
+        <RoomsScreen
+          rooms={rooms}
+          loading={roomsLoading}
+          error={roomsError}
+          refresh={() => {
+            void refreshRooms();
+          }}
+          scan={() => navigate('scan')}
+        />
+      ) : null}
+      {which === 'scan' ? (
+        receipt ? (
+          <ScanReceiptScreen
+            receipt={receipt}
+            next={() => {
+              setReceipt(null);
+              clearScan();
+            }}
+            history={() => navigate('history')}
+          />
+        ) : (
+          <ScanScreen
+            key={scanKey}
+            read={onRead}
+            captured={rawToken !== null}
+            invalid={invalid}
+            reset={clearScan}
+            confirm={(list, photo) => {
+              void confirm(list, photo);
+            }}
+            busy={scanBusy}
+            error={scanErr}
+            online={online}
+            room={roomIdentity}
+            resolving={resolving}
+            queueReady={queueReady}
+          />
+        )
+      ) : null}
+      {which === 'history' ? (
+        <HistoryScreen
+          history={history}
+          pending={pending}
+          loading={histLoading}
+          more={histMore}
+          error={histError}
+          refresh={() => {
+            void refreshHistory();
+          }}
+          next={() => {
+            void refreshHistory(page + 1);
+          }}
+          sync={() => {
+            void sendPending();
+          }}
+          syncing={syncing}
+          onRemove={(id) => {
+            void store
+              .remove(id)
+              .then(() => applyChange({ id, item: null }))
+              .catch((e) => setSyncError(failure(e)));
+          }}
+        />
+      ) : null}
+      {which === 'profile' ? (
+        <ProfileScreen
+          session={session}
+          theme={theme}
+          onTheme={onTheme}
+          reminders={reminders}
+          onReminders={() => {
+            void toggleReminders();
+          }}
+          onSignOut={() => {
+            confirmSignOut(() => {
+              void cancelReminders(session.profile.id).catch(() => {});
+              signOut();
+            });
+          }}
+          online={online}
+          setting={setting}
+          error={prefsError}
+        />
+      ) : null}
+    </ScrollView>
+  );
   return (
     <>
-      <View
-        style={[
-          appStyles.header,
-          { backgroundColor: p.surface, borderBottomColor: p.line },
-        ]}
-      >
+      <View style={[appStyles.header, { backgroundColor: p.surface, borderBottomColor: p.line }]}>
         <View style={layout.row}>
           <View style={[layout.iconBox, { backgroundColor: p.accent }]}>
             <Glyph name="scan-outline" color={p.accentInk} />
@@ -495,9 +598,7 @@ function Workspace({
             </Copy>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 3 }}>
-            <View
-              style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}
-            >
+            <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
               <View
                 style={{
                   width: 7,
@@ -522,156 +623,18 @@ function Workspace({
         selected={tab}
         onSelect={navigate}
         dark={p === nightPalette}
-      >
-        <ScrollView
-          key={tab}
-          keyboardShouldPersistTaps="handled"
-          style={{ flex: 1 }}
-          // The iOS tab view lets content run under the floating tab bar, so
-          // the scrollable area keeps room for it at the end of the list.
-          contentContainerStyle={[
-            layout.page,
-            {
-              paddingTop: 14,
-              paddingBottom:
-                Platform.OS === 'ios' ? 100 : layout.page.paddingBottom,
-            },
-          ]}
-          refreshControl={
-            tab === 'rooms' || tab === 'history' ? (
-              <RefreshControl
-                refreshing={tab === 'rooms' ? roomsLoading : histLoading}
-                onRefresh={() => {
-                  if (tab === 'rooms') void refreshRooms();
-                  else void refreshHistory();
-                }}
-                tintColor={p.brand}
-              />
-            ) : undefined
-          }
-        >
-          {queueError ? (
-            <>
-              <Notice message={queueError} tone="bad" />
-              <Button
-                label="Reload saved scans"
-                mode="light"
-                onPress={() => {
-                  void loadQueue();
-                }}
-              />
-            </>
-          ) : null}
-          {syncError ? <Notice message={syncError} tone="bad" /> : null}
-          {hasRejected ? (
-            <View testID="scan-rejection-banner" style={{ gap: 6 }}>
-              <Notice
-                message="A saved scan or proof photo needs attention. See its reason in History."
-                tone="bad"
-              />
-              {tab !== 'history' ? (
-                <Button
-                  label="Review rejected scans"
-                  mode="light"
-                  onPress={() => navigate('history')}
-                />
-              ) : null}
-            </View>
-          ) : null}
-          {tab === 'rooms' ? (
-            <RoomScreen
-              rooms={rooms}
-              loading={roomsLoading}
-              error={roomsError}
-              refresh={() => {
-                void refreshRooms();
-              }}
-              scan={() => navigate('scan')}
-            />
-          ) : null}
-          {tab === 'scan' ? (
-            receipt ? (
-              <ScanReceiptScreen
-                receipt={receipt}
-                next={() => {
-                  setReceipt(null);
-                  clearScan();
-                }}
-                history={() => navigate('history')}
-              />
-            ) : (
-              <ScanScreen
-                key={scanKey}
-                read={onRead}
-                captured={rawToken !== null}
-                invalid={invalid}
-                reset={clearScan}
-                confirm={(list, photo) => {
-                  void confirm(list, photo);
-                }}
-                busy={scanBusy}
-                error={scanErr}
-                online={online}
-                room={roomIdentity}
-                resolving={resolving}
-                queueReady={queueReady}
-              />
-            )
-          ) : null}
-          {tab === 'history' ? (
-            <HistoryScreen
-              history={history}
-              pending={pending}
-              loading={histLoading}
-              more={histMore}
-              error={histError}
-              refresh={() => {
-                void refreshHistory();
-              }}
-              next={() => {
-                void refreshHistory(page + 1);
-              }}
-              sync={() => {
-                void sendPending();
-              }}
-              syncing={syncing}
-              onRemove={(id) => {
-                void store
-                  .remove(id)
-                  .then(() => applyChange({ id, item: null }))
-                  .catch((e) => setSyncError(failure(e)));
-              }}
-            />
-          ) : null}
-          {tab === 'profile' ? (
-            <ProfileScreen
-              session={session}
-              theme={theme}
-              onTheme={onTheme}
-              reminders={reminders}
-              onReminders={() => {
-                void toggleReminders();
-              }}
-              onSignOut={() => {
-                void cancelReminders(session.profile.id).catch(() => {});
-                signOut();
-              }}
-              online={online}
-              setting={setting}
-              error={prefsError}
-            />
-          ) : null}
-        </ScrollView>
-      </WorkspaceNavigator>
+        renderTab={renderTab}
+      />
     </>
   );
 }
+
 export default function App() {
   const system = useColorScheme();
   const [theme, setTheme] = useState<ThemeMode>('system');
-  const [session, setSession] = useState<Session | null>(null),
-    [boot, setBoot] = useState(true),
-    [notice, setNotice] = useState('');
+  const [session, setSession] = useState<Session | null>(null);
+  const [boot, setBoot] = useState(true);
+  const [notice, setNotice] = useState('');
   const dark = theme === 'dark' || (theme === 'system' && system === 'dark');
   const p = dark ? nightPalette : dayPalette;
   const signOut = useCallback((reason?: string) => {
@@ -689,30 +652,61 @@ export default function App() {
     void storage.setItem(themeKey, x).catch(() => {});
   }, []);
   useEffect(() => {
-    let mounted = true;
+    let active = true;
     void Promise.all([loadSession(), storage.getItem(themeKey)])
       .then(([s, x]) => {
-        if (!mounted) return;
-        if (s && s.expiresAt > Date.now()) setSession(s);
+        if (!active) return;
+        if (s && s.expiresAt > now()) setSession(s);
         else if (s) signOut('Your session expired. Please sign in again.');
         if (x === 'light' || x === 'dark' || x === 'system') setTheme(x);
       })
       .catch(() => {
-        if (mounted)
-          setNotice('Could not restore the saved session. Please sign in.');
+        if (active) setNotice('Could not restore the saved session. Please sign in.');
       })
       .finally(() => {
-        if (mounted) setBoot(false);
+        if (active) setBoot(false);
       });
     return () => {
-      mounted = false;
+      active = false;
     };
   }, [signOut]);
   useEffect(() => {
-    if (!session) return;
+    // Renew the access token silently before expiry so a shift is not interrupted.
+    const refreshToken = session?.refreshToken;
+    if (!session || !refreshToken) return;
+    const delay = Math.max(0, session.expiresAt - now() - 60_000);
+    let cancelled = false;
     const timer = setTimeout(
-      () => signOut('Your session expired. Sign in again to sync saved scans.'),
-      Math.max(0, session.expiresAt - Date.now()),
+      () => {
+        void api
+          .refresh(refreshToken)
+          .then(async (next) => {
+            if (cancelled || !next) return;
+            await saveSession(next);
+            if (!cancelled) setSession(next);
+          })
+          .catch((error: unknown) => {
+            if (cancelled) return;
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+              signOut(SESSION_EXPIRED);
+            }
+          });
+      },
+      Math.min(delay, 2_147_000_000),
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [session, signOut]);
+  useEffect(() => {
+    if (!session) return;
+    const remaining = session.expiresAt - now();
+    const timer = setTimeout(
+      () => {
+        if (session.expiresAt <= now()) signOut(SESSION_EXPIRED);
+      },
+      Math.max(0, Math.min(remaining, 2_147_000_000)),
     );
     return () => clearTimeout(timer);
   }, [session, signOut]);
@@ -722,11 +716,7 @@ export default function App() {
         <StatusBar style={dark ? 'light' : 'dark'} />
         <SafeAreaView
           style={[appStyles.shell, { backgroundColor: p.background }]}
-          edges={
-            Platform.OS === 'ios' && !boot && session
-              ? ['top']
-              : ['top', 'bottom']
-          }
+          edges={Platform.OS === 'ios' && !boot && session ? ['top'] : ['top', 'bottom']}
         >
           {boot ? (
             <View style={{ padding: 18, marginTop: 50 }}>
@@ -749,6 +739,7 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
 const appStyles = StyleSheet.create({
   shell: { width: '100%', maxWidth: 470, alignSelf: 'center', flex: 1 },
   header: { borderBottomWidth: 1, paddingHorizontal: 15, paddingVertical: 8 },

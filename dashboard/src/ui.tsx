@@ -1,13 +1,6 @@
+import { CheckCircle2, CircleAlert, CircleHelp, LoaderCircle, RefreshCw, X } from 'lucide-react';
+import type { FormEvent, ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
-import type { ReactNode, FormEvent } from 'react';
-import {
-  CheckCircle2,
-  CircleAlert,
-  CircleHelp,
-  LoaderCircle,
-  RefreshCw,
-  X,
-} from 'lucide-react';
 
 export function Intro({
   eyebrow,
@@ -45,7 +38,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={'panel ' + className}>
+    <section className={`panel ${className}`}>
       <div className="panel-head flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2>{title}</h2>
@@ -87,7 +80,7 @@ export function Placeholder({
       <strong>{title}</strong>
       <p>{text}</p>
       {retry && (
-        <button className="button secondary small" onClick={retry}>
+        <button type="button" className="button secondary small" onClick={retry}>
           <RefreshCw size={14} /> Try again
         </button>
       )}
@@ -109,10 +102,7 @@ export function Notice({
   }, [dismiss]);
   const Icon = error ? CircleAlert : CheckCircle2;
   return (
-    <div
-      className={'toast ' + (error ? 'toast-error' : '')}
-      role={error ? 'alert' : 'status'}
-    >
+    <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>
       <Icon size={20} />
       <span>{text}</span>
       <button
@@ -126,6 +116,19 @@ export function Notice({
     </div>
   );
 }
+export function LiveBadge({
+  status,
+}: {
+  status?: 'disabled' | 'connecting' | 'live' | 'unavailable';
+}) {
+  if (!status || status === 'disabled') return null;
+  return (
+    <Badge
+      label={status === 'live' ? 'Live' : 'Reconnecting'}
+      tone={status === 'live' ? 'good' : 'quiet'}
+    />
+  );
+}
 export function Badge({
   label,
   tone = 'quiet',
@@ -134,7 +137,7 @@ export function Badge({
   tone?: 'quiet' | 'good' | 'warn' | 'danger';
 }) {
   return (
-    <span className={'badge ' + tone}>
+    <span className={`badge ${tone}`}>
       <span aria-hidden="true" />
       {label}
     </span>
@@ -171,6 +174,9 @@ export function Modal({
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') close();
+      }}
     >
       <div className="modal-body">
         <header className="flex items-start justify-between gap-6">
@@ -178,12 +184,7 @@ export function Modal({
             <h2 id="modal-heading">{title}</h2>
             {caption && <p className="sub">{caption}</p>}
           </div>
-          <button
-            className="icon-button"
-            type="button"
-            onClick={close}
-            aria-label="Close dialog"
-          >
+          <button className="icon-button" type="button" onClick={close} aria-label="Close dialog">
             <X size={19} />
           </button>
         </header>
@@ -192,14 +193,9 @@ export function Modal({
     </dialog>
   );
 }
-export function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps the single form control it describes
     <label className="field">
       <span>{label}</span>
       {children}
@@ -217,15 +213,10 @@ export function FormActions({
 }) {
   return (
     <div className="flex justify-end gap-2.5 border-t border-[var(--line)] pt-4">
-      <button
-        type="button"
-        className="button secondary"
-        onClick={close}
-        disabled={pending}
-      >
+      <button type="button" className="button secondary" onClick={close} disabled={pending}>
         Cancel
       </button>
-      <button className="button primary" disabled={pending}>
+      <button type="submit" className="button primary" disabled={pending}>
         {pending && <Spinner />}
         {label}
       </button>

@@ -67,6 +67,11 @@ export type Summary = {
   missed_rooms: number;
   staff_on_duty: number;
 };
+export type AuthResponse = {
+  access_token?: unknown;
+  refresh_token?: unknown;
+  expires_at?: unknown;
+};
 export type List<T> =
   | T[]
   | {
@@ -98,10 +103,7 @@ export function list<T>(value: List<T>): T[] {
         value.entries ??
         []);
 }
-const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4100').replace(
-  /\/$/,
-  '',
-);
+const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4100').replace(/\/$/, '');
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -111,6 +113,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+/** 401 means the access token expired; 403 means the admin role was revoked. */
 export const isUnauthorized = (error: unknown) =>
   error instanceof ApiError && (error.status === 401 || error.status === 403);
 export async function api<T>(
@@ -138,7 +141,7 @@ async function request(
       signal: options.signal,
       cache: 'no-store',
       headers: {
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
@@ -151,15 +154,15 @@ async function request(
     );
   }
   if (!response.ok) {
-    const detail: { message?: string } = await response
-      .json()
-      .catch(() => ({}));
+    const detail: { message?: string } = await response.json().catch(() => ({}));
     throw new ApiError(
       response.status,
       detail.message ||
-        (response.status === 403
-          ? 'Administrator access is required.'
-          : 'The service returned an error.'),
+        (response.status === 401
+          ? 'Your session expired. Sign in again.'
+          : response.status === 403
+            ? 'Administrator access is required.'
+            : 'The service returned an error.'),
     );
   }
   return response;
@@ -169,16 +172,20 @@ export function query(values: Record<string, string | number | undefined>) {
   Object.entries(values).forEach(([key, value]) => {
     if (value !== '' && value !== undefined) result.set(key, String(value));
   });
-  return result.size ? '?' + result.toString() : '';
+  return result.size ? `?${result.toString()}` : '';
 }
 export async function getProof(
   token: string,
   filters: { room_id: string; user_id?: string; from?: string; to?: string },
   format: 'csv' | 'pdf',
 ) {
-  return (
-    await request('/reports/proof' + query({ ...filters, format }), token)
-  ).blob();
+  return (await request(`/reports/proof${query({ ...filters, format })}`, token)).blob();
+}
+export async function refreshAccessToken(refreshToken: string): Promise<AuthResponse> {
+  return api<AuthResponse>('/auth/refresh', undefined, {
+    method: 'POST',
+    body: { refresh_token: refreshToken },
+  });
 }
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);

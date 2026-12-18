@@ -1,10 +1,14 @@
 import { z } from 'zod';
 
 const uuid = z.uuid();
-const time = z
-  .string()
-  .regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/, 'Use 24-hour HH:MM');
+const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/, 'Use 24-hour HH:MM');
 const short = z.string().trim().min(1).max(120);
+/** Matches the Supabase Auth minimum password length configured for this project. */
+export const MIN_PASSWORD_LENGTH = 8;
+const newPassword = z
+  .string()
+  .min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters`)
+  .max(128);
 const email = z
   .string()
   .trim()
@@ -13,12 +17,8 @@ const email = z
   .transform((x) => x.toLowerCase());
 export const idParams = z.object({ id: uuid });
 export const empty = z.object({}).strict();
-export const login = z
-  .object({ email, password: z.string().min(1).max(128) })
-  .strict();
-export const register = z
-  .object({ email, password: z.string().min(8).max(128), name: short })
-  .strict();
+export const login = z.object({ email, password: z.string().min(1).max(128) }).strict();
+export const register = z.object({ email, password: newPassword, name: short }).strict();
 export const forgot = z.object({ email }).strict();
 export const reset = z
   .object({
@@ -27,15 +27,14 @@ export const reset = z
       .string()
       .trim()
       .regex(/^[0-9]{6,10}$/, 'Use the numeric recovery code'),
-    password: z.string().min(8).max(128),
+    password: newPassword,
   })
   .strict();
+export const refresh = z.object({ refresh_token: z.string().min(20).max(4096) }).strict();
 const floor = z
   .union([z.string().trim().min(1).max(50), z.number().int().min(-99).max(999)])
   .transform(String);
-export const newRoom = z
-  .object({ name: short, floor, is_active: z.boolean().optional() })
-  .strict();
+export const newRoom = z.object({ name: short, floor, is_active: z.boolean().optional() }).strict();
 export const roomPatch = z
   .object({
     name: short.optional(),
@@ -60,8 +59,7 @@ export const newSchedule = scheduleBase.superRefine((x, c) => {
     c.addIssue({
       code: 'custom',
       path: ['weekday'],
-      message:
-        'Weekly schedules require an ISO weekday; other frequencies omit it',
+      message: 'Weekly schedules require an ISO weekday; other frequencies omit it',
     });
   if (x.window_start.slice(0, 5) === x.window_end.slice(0, 5))
     c.addIssue({
@@ -72,19 +70,14 @@ export const newSchedule = scheduleBase.superRefine((x, c) => {
 });
 export const schedulePatch = scheduleBase
   .partial()
-  .refine(
-    (x) => Object.keys(x).length > 0,
-    'Supply at least one schedule change',
-  );
+  .refine((x) => Object.keys(x).length > 0, 'Supply at least one schedule change');
 const checklist = z
   .record(
     z.string().min(1).max(80),
     z.union([z.boolean(), z.string().max(600), z.number().finite(), z.null()]),
   )
   .refine(
-    (obj) =>
-      Object.keys(obj).length <= 30 &&
-      Buffer.byteLength(JSON.stringify(obj)) <= 8192,
+    (obj) => Object.keys(obj).length <= 30 && Buffer.byteLength(JSON.stringify(obj)) <= 8192,
     'Checklist is too large',
   );
 export const resolveScan = z
@@ -98,9 +91,7 @@ export const scan = resolveScan.extend({
   checklist: checklist.default({}),
 });
 export type ScanInput = z.infer<typeof scan>;
-export const scanBatch = z
-  .object({ scans: z.array(scan).min(1).max(25) })
-  .strict();
+export const scanBatch = z.object({ scans: z.array(scan).min(1).max(25) }).strict();
 export const photo = z
   .object({
     base64: z

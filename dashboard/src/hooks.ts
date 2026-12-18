@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, isUnauthorized } from './api';
+
 type State<T> = { data?: T; error?: string; pending: boolean };
 export function useData<T>(
   path: string,
@@ -9,6 +10,7 @@ export function useData<T>(
   enabled = true,
 ) {
   const [state, setState] = useState<State<T>>({ pending: enabled });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh is a caller-controlled reload counter
   useEffect(() => {
     if (!enabled) {
       setState({ pending: false });

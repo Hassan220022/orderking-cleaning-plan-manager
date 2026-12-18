@@ -1,5 +1,3 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import {
   Building2,
   CalendarPlus,
@@ -11,23 +9,25 @@ import {
   Search,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { api, isUnauthorized, list, download } from './api';
+import type { FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import type { List, Room, Schedule, Staff } from './api';
+import { api, download, isUnauthorized, list } from './api';
 import { useData } from './hooks';
+import type { LiveStatus } from './realtime';
+import { hm } from './time';
 import {
   Badge,
   Busy,
   Field,
   FormActions,
+  formValues,
   Intro,
   Modal,
   Panel,
   Placeholder,
   Spinner,
-  formValues,
 } from './ui';
-import { hm } from './time';
-import type { LiveStatus } from './realtime';
 
 export type Notify = (text: string, error?: boolean) => void;
 export type PageProps = {
@@ -44,18 +44,10 @@ type Dialog =
   | { kind: 'schedule'; room: Room; schedule?: Schedule };
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : 'Something went wrong.';
-const DAYS = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const labelFrequency = (frequency: string, weekday?: number | null) =>
   frequency === 'weekly' && weekday && DAYS[weekday - 1]
-    ? 'Weekly · ' + DAYS[weekday - 1]
+    ? `Weekly · ${DAYS[weekday - 1]}`
     : ({
         daily: 'Daily',
         weekly: 'Weekly',
@@ -94,6 +86,7 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
         text="Manage locations, assignment windows, and the QR codes staff scan on entry."
         actions={
           <button
+            type="button"
             className="button primary"
             onClick={() => setDialog({ kind: 'room' })}
           >
@@ -131,12 +124,7 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
             </select>
           </div>
           {rooms.error ? (
-            <Placeholder
-              title="Rooms unavailable"
-              text={rooms.error}
-              error
-              retry={reload}
-            />
+            <Placeholder title="Rooms unavailable" text={rooms.error} error retry={reload} />
           ) : rooms.pending ? (
             <Busy />
           ) : local.length === 0 ? (
@@ -183,27 +171,28 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
                       <td className="actions">
                         <div className="flex justify-end gap-1">
                           <button
+                            type="button"
                             className="icon-button"
                             title="View QR code"
-                            aria-label={'QR code for ' + r.name}
+                            aria-label={`QR code for ${r.name}`}
                             onClick={() => setDialog({ kind: 'qr', room: r })}
                           >
                             <QrCode size={17} />
                           </button>
                           <button
+                            type="button"
                             className="icon-button"
                             title="Add schedule"
-                            aria-label={'Add schedule for ' + r.name}
-                            onClick={() =>
-                              setDialog({ kind: 'schedule', room: r })
-                            }
+                            aria-label={`Add schedule for ${r.name}`}
+                            onClick={() => setDialog({ kind: 'schedule', room: r })}
                           >
                             <CalendarPlus size={17} />
                           </button>
                           <button
+                            type="button"
                             className="icon-button"
                             title="Edit room"
-                            aria-label={'Edit ' + r.name}
+                            aria-label={`Edit ${r.name}`}
                             onClick={() => setDialog({ kind: 'room', room: r })}
                           >
                             <Pencil size={16} />
@@ -223,12 +212,7 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
           action={<span className="count-pill">{plans.length} schedules</span>}
         >
           {rooms.error ? (
-            <Placeholder
-              title="Schedules unavailable"
-              text={rooms.error}
-              error
-              retry={reload}
-            />
+            <Placeholder title="Schedules unavailable" text={rooms.error} error retry={reload} />
           ) : rooms.pending ? (
             <Busy />
           ) : plans.length === 0 ? (
@@ -240,9 +224,7 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
             <div className="divide-y divide-[var(--line)]">
               {plans.map((p) => {
                 const room = rows.find((r) => r.id === p.room_id);
-                const staffName = people.find(
-                  (x) => x.id === p.assigned_to,
-                )?.name;
+                const staffName = people.find((x) => x.id === p.assigned_to)?.name;
                 return (
                   <article
                     className="schedule-line flex items-center justify-between gap-3"
@@ -253,7 +235,7 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
                       <p>
                         {hm(p.window_start)} – {hm(p.window_end)} ·{' '}
                         {labelFrequency(p.frequency, p.weekday)}
-                        {staffName ? ' · ' + staffName : ''}
+                        {staffName ? ` · ${staffName}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -263,11 +245,10 @@ export function RoomsPage({ token, onUnauthorized, notify }: PageProps) {
                       />
                       {room && (
                         <button
+                          type="button"
                           className="icon-button"
-                          aria-label={'Edit schedule for ' + room.name}
-                          onClick={() =>
-                            setDialog({ kind: 'schedule', room, schedule: p })
-                          }
+                          aria-label={`Edit schedule for ${room.name}`}
+                          onClick={() => setDialog({ kind: 'schedule', room, schedule: p })}
                         >
                           <Pencil size={16} />
                         </button>
@@ -321,13 +302,7 @@ type FormProps = PageProps & {
   close: () => void;
   done: (message: string) => void;
 };
-function RoomForm({
-  token,
-  onUnauthorized,
-  room,
-  close,
-  done,
-}: FormProps & { room?: Room }) {
+function RoomForm({ token, onUnauthorized, room, close, done }: FormProps & { room?: Room }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -335,7 +310,7 @@ function RoomForm({
     setError('');
     setBusy(true);
     try {
-      await api(room ? '/rooms/' + room.id : '/rooms', token, {
+      await api(room ? `/rooms/${room.id}` : '/rooms', token, {
         method: room ? 'PATCH' : 'POST',
         body: {
           name: String(f.get('name')).trim(),
@@ -378,12 +353,7 @@ function RoomForm({
         </Field>
         {room && (
           <label className="checkbox">
-            <input
-              type="checkbox"
-              name="active"
-              defaultChecked={room.is_active}
-            />{' '}
-            Room is active
+            <input type="checkbox" name="active" defaultChecked={room.is_active} /> Room is active
           </label>
         )}
         {error && (
@@ -391,11 +361,7 @@ function RoomForm({
             {error}
           </p>
         )}
-        <FormActions
-          close={close}
-          pending={busy}
-          label={room ? 'Save room' : 'Create room'}
-        />
+        <FormActions close={close} pending={busy} label={room ? 'Save room' : 'Create room'} />
       </form>
     </Modal>
   );
@@ -436,18 +402,13 @@ function ScheduleForm({
         frequency: String(f.get('frequency')),
         window_start: start,
         window_end: end,
-        ...(frequency === 'weekly'
-          ? { weekday: Number(f.get('weekday')) }
-          : {}),
+        ...(frequency === 'weekly' ? { weekday: Number(f.get('weekday')) } : {}),
         ...(schedule ? { is_active: f.has('active') } : {}),
       };
-      await api(
-        schedule
-          ? '/schedules/' + schedule.id
-          : '/rooms/' + room.id + '/schedules',
-        token,
-        { method: schedule ? 'PATCH' : 'POST', body },
-      );
+      await api(schedule ? `/schedules/${schedule.id}` : `/rooms/${room.id}/schedules`, token, {
+        method: schedule ? 'PATCH' : 'POST',
+        body,
+      });
       done(schedule ? 'Schedule updated.' : 'Schedule added.');
     } catch (e) {
       if (isUnauthorized(e)) onUnauthorized();
@@ -459,16 +420,12 @@ function ScheduleForm({
   return (
     <Modal
       title={schedule ? 'Edit schedule' : 'Add schedule'}
-      caption={room.name + ' · Floor ' + room.floor}
+      caption={`${room.name} · Floor ${room.floor}`}
       close={close}
     >
       <form className="form-stack" onSubmit={save}>
         <Field label="Assigned staff">
-          <select
-            name="staff"
-            required
-            defaultValue={schedule?.assigned_to ?? ''}
-          >
+          <select name="staff" required defaultValue={schedule?.assigned_to ?? ''}>
             <option value="" disabled>
               {staffPending ? 'Loading staff…' : 'Choose a staff member'}
             </option>
@@ -487,11 +444,7 @@ function ScheduleForm({
           </p>
         )}
         <Field label="Frequency">
-          <select
-            name="frequency"
-            value={frequency}
-            onChange={(e) => setFrequency(e.target.value)}
-          >
+          <select name="frequency" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
             <option value="daily">Daily</option>
             <option value="weekdays">Weekdays</option>
             <option value="weekly">Weekly</option>
@@ -528,12 +481,8 @@ function ScheduleForm({
         </div>
         {schedule && (
           <label className="checkbox">
-            <input
-              type="checkbox"
-              name="active"
-              defaultChecked={schedule.is_active}
-            />{' '}
-            Schedule is active
+            <input type="checkbox" name="active" defaultChecked={schedule.is_active} /> Schedule is
+            active
           </label>
         )}
         {error && (
@@ -586,11 +535,10 @@ function QrDialog({
     setBusy(true);
     setError('');
     try {
-      const next = await api<Room | { room: Room }>(
-        '/rooms/' + room.id,
-        token,
-        { method: 'PATCH', body: { regenerate_qr: true } },
-      );
+      const next = await api<Room | { room: Room }>(`/rooms/${room.id}`, token, {
+        method: 'PATCH',
+        body: { regenerate_qr: true },
+      });
       setCurrent('room' in next ? next.room : next);
       setConfirm(false);
       reload();
@@ -609,7 +557,7 @@ function QrDialog({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') || 'room';
-    download(blob, slug + '-qr.png');
+    download(blob, `${slug}-qr.png`);
     notify('QR image downloaded.');
   }
   return (
@@ -623,7 +571,7 @@ function QrDialog({
         <h3>{current.name}</h3>
         <p>Floor {current.floor}</p>
         {qr ? (
-          <img src={qr} alt={'Scannable QR for ' + current.name} />
+          <img src={qr} alt={`Scannable QR for ${current.name}`} />
         ) : (
           <Spinner label="Generating QR" />
         )}
@@ -631,6 +579,7 @@ function QrDialog({
       </div>
       <div className="qr-actions flex flex-wrap items-center gap-2">
         <button
+          type="button"
           className="button primary"
           disabled={!qr}
           onClick={() => window.print()}
@@ -638,6 +587,7 @@ function QrDialog({
           <Printer size={17} /> Print label
         </button>
         <button
+          type="button"
           className="button secondary"
           disabled={!qr}
           onClick={() => {
@@ -647,6 +597,7 @@ function QrDialog({
           <Download size={17} /> Download PNG
         </button>
         <button
+          type="button"
           className="button secondary"
           disabled={busy}
           onClick={() => setConfirm(!confirm)}
@@ -662,10 +613,11 @@ function QrDialog({
       {confirm && (
         <div className="warn-block mt-3">
           <p>
-            The current QR will stop accepting new scans. Replace printed copies
-            and have staff sync any queued scans first.
+            The current QR will stop accepting new scans. Replace printed copies and have staff sync
+            any queued scans first.
           </p>
           <button
+            type="button"
             className="button danger small"
             onClick={() => void regen()}
             disabled={busy}

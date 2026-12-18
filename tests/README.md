@@ -1,6 +1,6 @@
 # Linked browser QA
 
-`run-connected-qa.sh` starts API, dashboard and an actual Expo web export on loopback, then executes `connected-demo.mts`. It deliberately requires credentials for synthetic `@cleaning.example` users and explicit opt-in because it adds one synthetic scan. Check that the backend environment targets a dedicated **Cleaning Plan Manager test environment**. Use a private env file or export secret values without recording them into the source or commands.
+`run-connected-qa.sh` starts API, dashboard and an actual Expo web export on loopback, then executes `connected-demo.mts`. It deliberately requires credentials for the seeded `@cleaning.example` users and explicit opt-in because it adds one demo scan. Check that the backend environment targets a dedicated **Cleaning Plan Manager test environment**. Use a private env file or export secret values without recording them into the source or commands.
 
 Required variables: `CLEANING_QA_STAFF_PASSWORD`, `CLEANING_QA_ADMIN_PASSWORD`, `CLEANING_QA_CONFIRM=cleaning-plan-manager`, `CLEANING_QA_MUTATE=1`, and `CLEANING_QA_ARTIFACTS` pointing to a private directory outside this repository. Staff/admin emails default to cleaner/admin at cleaning.example. Install package dependencies in backend, dashboard and mobile first. Install Chromium using the dashboard's Playwright CLI or set `CLEANING_QA_CHROMIUM` to a compatible headless executable. Optional: `CLEANING_QA_RECORD=1`, `CLEANING_QA_HOLD_SECONDS=5`, `CLEANING_QA_WEB_DIST` for an already built Expo export targeting the same loopback API.
 

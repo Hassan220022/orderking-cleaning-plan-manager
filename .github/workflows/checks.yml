@@ -5,29 +5,54 @@ on:
 permissions:
   contents: read
 jobs:
-  mobile-and-api:
+  format-and-lint:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [backend, mobile]
-    defaults:
-      run:
-        working-directory: ${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
       - run: npm run typecheck
+      - run: npm run build
       - run: npm test
-      - if: matrix.app == 'backend'
-        run: npm run build
-      - if: matrix.app == 'mobile'
-        run: npm run export:web
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run export:web
+      - run: npm test
   dashboard:
     runs-on: ubuntu-latest
     defaults:
@@ -41,6 +66,10 @@ jobs:
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm run build
+      - run: npm run test:unit
       - run: npx playwright install --with-deps chromium
       - run: npm test

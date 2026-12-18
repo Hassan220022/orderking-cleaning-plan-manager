@@ -1,6 +1,6 @@
 # Record the two English MP4s
 
-Use a live, seeded build in the dedicated Cleaning Plan Manager environment. Rehearse under a synthetic staff account and synthetic admin account. Save credentials outside videos and source. A physical device camera and real network transition are preferred; browser image decoding and browser-offline mode are useful previews but do not satisfy a claim of physical iOS or airplane-mode proof.
+Use a live, seeded build in the dedicated Cleaning Plan Manager environment. Rehearse under the seeded staff account and the seeded admin account. Save credentials outside videos and source. A physical device camera and real network transition are preferred; browser image decoding and browser-offline mode are useful previews but do not satisfy a claim of physical iOS or airplane-mode proof.
 
 ## Walkthrough — 4:35 target
 

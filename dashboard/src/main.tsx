@@ -1,6 +1,3 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -21,36 +18,57 @@ import {
   Users,
   Warehouse,
 } from 'lucide-react';
-import { api, ApiError, list, query } from './api';
-import type { List, Miss, Scan, Summary } from './api';
+import type { FormEvent, ReactNode } from 'react';
+import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { AuthResponse, List, Miss, Scan, Summary } from './api';
+import { ApiError, api, isUnauthorized, list, query, refreshAccessToken } from './api';
 import { useData } from './hooks';
-import { RoomsPage } from './rooms';
-import type { PageProps } from './rooms';
 import { OverdueTable, ProofPage } from './proof';
+import { type ScanRefresh, useLiveScans } from './realtime';
+import type { PageProps } from './rooms';
+import { RoomsPage } from './rooms';
+import type { Session } from './session';
+import { isStoredSession, readSession, requireAdmin, saveSession, storedFromAuth } from './session';
+import { cairoDate, dateLabel, timestamp } from './time';
 import {
   Badge,
   Busy,
   Field,
+  formValues,
   Intro,
+  LiveBadge,
   Notice,
   Panel,
   Placeholder,
   Spinner,
-  formValues,
 } from './ui';
-import { cairoDate, dateLabel, timestamp } from './time';
-import { useLiveScans, type ScanRefresh } from './realtime';
-import {
-  isStoredSession,
-  readSession,
-  requireAdmin,
-  saveSession,
-} from './session';
-import type { Session } from './session';
 import './style.css';
 
 type Page = 'overview' | 'rooms' | 'proof';
-type AuthResponse = { access_token?: unknown; expires_at?: unknown };
+const layoutClasses = {
+  shell: [
+    'grid min-h-screen grid-cols-[237px_minmax(0,1fr)]',
+    'max-[960px]:grid-cols-[190px_minmax(0,1fr)] max-[720px]:block',
+  ].join(' '),
+  sidebar: [
+    'sidebar sticky top-0 flex h-screen flex-col px-[17px] pb-5 pt-[29px]',
+    'max-[720px]:static max-[720px]:h-auto max-[720px]:gap-2.5',
+    'max-[720px]:px-[13px] max-[720px]:py-[11px]',
+  ].join(' '),
+  topbar: [
+    'topbar flex min-h-[66px] items-center justify-between gap-4 px-[30px] py-[9px]',
+    'max-[960px]:px-5 max-[720px]:min-h-[50px] max-[720px]:px-[13px] max-[720px]:py-[5px]',
+  ].join(' '),
+  content: [
+    'mx-auto max-w-[1570px] px-[30px] pb-7 pt-[33px]',
+    'max-[960px]:px-5 max-[960px]:py-6 max-[720px]:px-3 max-[720px]:py-[17px]',
+  ].join(' '),
+  loginHero: [
+    'login-hero relative flex min-h-[390px] flex-col justify-center overflow-hidden',
+    'rounded-[19px] p-[clamp(24px,5vw,54px)] max-[720px]:min-h-[220px]',
+  ].join(' '),
+};
 type Theme = 'light' | 'dark';
 const nav = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
@@ -95,9 +113,7 @@ function App() {
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [theme, setTheme] = useState<Theme>(() => {
     try {
-      return localStorage.getItem('cleaning-plan-theme') === 'dark'
-        ? 'dark'
-        : 'light';
+      return localStorage.getItem('cleaning-plan-theme') === 'dark' ? 'dark' : 'light';
     } catch {
       return 'light';
     }
@@ -110,10 +126,7 @@ function App() {
       /* private storage */
     }
   }, [theme]);
-  const notify = useCallback(
-    (text: string, error = false) => setMessage({ text, error }),
-    [],
-  );
+  const notify = useCallback((text: string, error = false) => setMessage({ text, error }), []);
   const dismiss = useCallback(() => setMessage(undefined), []);
   const clearSession = useCallback(() => {
     saveSession();
@@ -137,6 +150,7 @@ function App() {
       true,
     );
   }, [clearSession, notify]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restoreAttempt re-runs verification when the admin chooses Try again
   useEffect(() => {
     if (!restore) {
       if (!session) saveSession();
@@ -161,16 +175,11 @@ function App() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        if (
-          error instanceof ApiError &&
-          (error.status === 401 || error.status === 403)
-        )
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403))
           unauthorized();
         else
           setRestoreError(
-            error instanceof Error
-              ? error.message
-              : 'Could not verify your session.',
+            error instanceof Error ? error.message : 'Could not verify your session.',
           );
       });
     return () => controller.abort();
@@ -199,6 +208,31 @@ function App() {
       window.removeEventListener('pageshow', checkExpiry);
     };
   }, [session, unauthorized]);
+  // Silently rotate the access token shortly before it expires so an admin
+  // mid-edit is not signed out. A rejected refresh ends the session.
+  useEffect(() => {
+    if (!session?.refresh) return;
+    const refreshAt = Math.max(0, session.expires * 1000 - Date.now() - 60_000);
+    let cancelled = false;
+    const timer = window.setTimeout(
+      () => {
+        void refreshAccessToken(session.refresh ?? '')
+          .then((data) => {
+            if (cancelled) return;
+            const stored = storedFromAuth(data);
+            ready({ ...stored, user: session.user });
+          })
+          .catch((error: unknown) => {
+            if (!cancelled && isUnauthorized(error)) unauthorized();
+          });
+      },
+      Math.min(refreshAt, 2_147_000_000),
+    );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [session, ready, unauthorized]);
   function navigate(next: Page) {
     setPage(next);
     window.location.hash = next;
@@ -226,8 +260,8 @@ function App() {
   return (
     <>
       {session && props ? (
-        <div className="grid min-h-screen grid-cols-[237px_minmax(0,1fr)] max-[960px]:grid-cols-[190px_minmax(0,1fr)] max-[720px]:block">
-          <aside className="sidebar sticky top-0 flex h-screen flex-col px-[17px] pb-5 pt-[29px] max-[720px]:static max-[720px]:h-auto max-[720px]:gap-2.5 max-[720px]:px-[13px] max-[720px]:py-[11px]">
+        <div className={layoutClasses.shell}>
+          <aside className={layoutClasses.sidebar}>
             <Brand />
             <p className="side-label max-[720px]:hidden">WORKSPACE</p>
             <nav
@@ -238,16 +272,14 @@ function App() {
                 <button
                   type="button"
                   key={id}
-                  data-testid={'nav-' + id}
-                  className={'nav-link ' + (page === id ? 'active' : '')}
+                  data-testid={`nav-${id}`}
+                  className={`nav-link ${page === id ? 'active' : ''}`}
                   aria-current={page === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
                 >
                   <Icon size={19} />
                   <span>{label}</span>
-                  {page === id && (
-                    <ChevronDown className="nav-indicator" size={15} />
-                  )}
+                  {page === id && <ChevronDown className="nav-indicator" size={15} />}
                 </button>
               ))}
             </nav>
@@ -265,7 +297,7 @@ function App() {
             </div>
           </aside>
           <main className="main min-w-0">
-            <header className="topbar flex min-h-[66px] items-center justify-between gap-4 px-[30px] py-[9px] max-[960px]:px-5 max-[720px]:min-h-[50px] max-[720px]:px-[13px] max-[720px]:py-[5px]">
+            <header className={layoutClasses.topbar}>
               <div className="top-left flex items-center gap-2">
                 <span>Facilities</span>
                 <span aria-hidden="true">/</span>
@@ -276,9 +308,7 @@ function App() {
                   <Clock3 size={15} /> Cairo time
                 </span>
                 <div className="identity">
-                  <div className="avatar">
-                    {session.user.name.slice(0, 2).toUpperCase()}
-                  </div>
+                  <div className="avatar">{session.user.name.slice(0, 2).toUpperCase()}</div>
                   <span>
                     <strong>{session.user.name}</strong>
                     <small>Administrator</small>
@@ -286,6 +316,7 @@ function App() {
                 </div>
                 {themeSwitch}
                 <button
+                  type="button"
                   className="icon-button"
                   aria-label="Sign out"
                   onClick={logout}
@@ -295,7 +326,7 @@ function App() {
                 </button>
               </div>
             </header>
-            <div className="mx-auto max-w-[1570px] px-[30px] pb-7 pt-[33px] max-[960px]:px-5 max-[960px]:py-6 max-[720px]:px-3 max-[720px]:py-[17px]">
+            <div className={layoutClasses.content}>
               {newScanCue !== undefined && (
                 <div className="mb-4" role="status" data-testid="new-scan-cue">
                   <Badge label="New cleaning scan received" tone="good" />
@@ -321,10 +352,11 @@ function App() {
               <div className="space-y-3 p-4" role="alert">
                 <p className="error-color">{restoreError}</p>
                 <div className="flex flex-wrap gap-2">
-                  <button className="button secondary" onClick={clearSession}>
+                  <button type="button" className="button secondary" onClick={clearSession}>
                     Use another account
                   </button>
                   <button
+                    type="button"
                     className="button primary"
                     onClick={() => setRestoreAttempt((n) => n + 1)}
                   >
@@ -340,9 +372,7 @@ function App() {
       ) : (
         <Login ready={ready} themeSwitch={themeSwitch} />
       )}
-      {message && (
-        <Notice text={message.text} error={message.error} dismiss={dismiss} />
-      )}
+      {message && <Notice text={message.text} error={message.error} dismiss={dismiss} />}
     </>
   );
 }
@@ -367,9 +397,7 @@ function Login({
           password: String(f.get('password')),
         },
       });
-      const stored = { token: data.access_token, expires: data.expires_at };
-      if (!isStoredSession(stored))
-        throw new Error('Sign-in did not return a valid, unexpired session.');
+      const stored = storedFromAuth(data);
       const user = requireAdmin(await api<unknown>('/auth/me', stored.token));
       ready({ ...stored, user });
     } catch (e) {
@@ -385,7 +413,7 @@ function Login({
         {themeSwitch}
       </div>
       <div className="grid grid-cols-[1.18fr_1fr] gap-[18px] max-[720px]:grid-cols-1">
-        <section className="login-hero relative flex min-h-[390px] flex-col justify-center overflow-hidden rounded-[19px] p-[clamp(24px,5vw,54px)] max-[720px]:min-h-[220px]">
+        <section className={layoutClasses.loginHero}>
           <div className="eyebrow">ORDERKING / FACILITIES</div>
           <h1>
             Every room,
@@ -393,8 +421,7 @@ function Login({
             accounted for.
           </h1>
           <p>
-            Plan cleaning windows, see what staff really scanned, and keep proof
-            ready for review.
+            Plan cleaning windows, see what staff really scanned, and keep proof ready for review.
           </p>
           <div
             className="hero-detail mt-4 grid justify-items-center gap-1.5 self-end max-[720px]:hidden"
@@ -410,9 +437,7 @@ function Login({
           </span>
           <p className="eyebrow">ADMIN WORKSPACE</p>
           <h2>Sign in</h2>
-          <p className="sub">
-            Use the administrator account for this cleaning workspace.
-          </p>
+          <p className="sub">Use the administrator account for this cleaning workspace.</p>
           <form className="form-stack" onSubmit={submit}>
             <Field label="Email address">
               <input
@@ -440,12 +465,12 @@ function Login({
               </p>
             )}
             <button
+              type="submit"
               className="button primary sign-in"
               data-testid="admin-login"
               disabled={busy}
             >
-              {busy ? <Spinner /> : <ArrowRight size={17} />}{' '}
-              {busy ? 'Signing in…' : 'Sign in'}
+              {busy ? <Spinner /> : <ArrowRight size={17} />} {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
           <p className="login-note">
@@ -467,20 +492,15 @@ function Overview({
   const [manualRefresh, setRefresh] = useState(0);
   const refresh = manualRefresh + liveRevision;
   const today = cairoDate();
-  const stats = useData<Summary>(
-    '/dashboard/summary',
-    token,
-    refresh,
-    onUnauthorized,
-  );
+  const stats = useData<Summary>('/dashboard/summary', token, refresh, onUnauthorized);
   const scans = useData<List<Scan>>(
-    '/scans' + query({ from: today, to: today, page: 1, limit: 8 }),
+    `/scans${query({ from: today, to: today, page: 1, limit: 8 })}`,
     token,
     refresh,
     onUnauthorized,
   );
   const overdue = useData<List<Miss>>(
-    '/reports/overdue' + query({ from: today, to: today }),
+    `/reports/overdue${query({ from: today, to: today })}`,
     token,
     refresh,
     onUnauthorized,
@@ -503,7 +523,7 @@ function Overview({
       title: 'Overdue today',
       value: stats.data?.overdue_today,
       label: stats.data
-        ? stats.data.missed_rooms + ' rooms missed on earlier days this week'
+        ? `${stats.data.missed_rooms} rooms missed on earlier days this week`
         : 'Rooms with overdue windows',
       icon: ArrowDownRight,
       tone: 'gold',
@@ -519,18 +539,15 @@ function Overview({
   return (
     <>
       <Intro
-        eyebrow={'Daily operations / ' + dateLabel()}
+        eyebrow={`Daily operations / ${dateLabel()}`}
         title="Cleaning overview"
         text="See today’s room activity and review scans as they sync."
         actions={
           <>
-            <button className="button secondary" onClick={refreshAll}>
+            <button type="button" className="button secondary" onClick={refreshAll}>
               <RefreshCw size={17} /> Refresh
             </button>
-            <button
-              className="button primary"
-              onClick={() => navigate('proof')}
-            >
+            <button type="button" className="button primary" onClick={() => navigate('proof')}>
               <Fingerprint size={17} /> Open proof trail
             </button>
           </>
@@ -538,12 +555,7 @@ function Overview({
       />
       {stats.error ? (
         <Panel title="Today’s metrics">
-          <Placeholder
-            title="Metrics unavailable"
-            text={stats.error}
-            error
-            retry={refreshAll}
-          />
+          <Placeholder title="Metrics unavailable" text={stats.error} error retry={refreshAll} />
         </Panel>
       ) : (
         <div className="metric-grid grid gap-4 md:grid-cols-3">
@@ -551,7 +563,7 @@ function Overview({
             <section className="metric" key={title}>
               <div className="flex items-center justify-between gap-2">
                 <p>{title}</p>
-                <span className={'metric-icon ' + tone}>
+                <span className={`metric-icon ${tone}`}>
                   <Icon size={22} />
                 </span>
               </div>
@@ -573,31 +585,15 @@ function Overview({
           caption="Latest room scans received today."
           action={
             <div className="flex items-center gap-3">
-              {live !== 'disabled' && (
-                <Badge
-                  label={
-                    live === 'live'
-                      ? 'Live'
-                      : live === 'connecting'
-                        ? 'Connecting'
-                        : 'Manual refresh'
-                  }
-                  tone={live === 'live' ? 'good' : 'quiet'}
-                />
-              )}
-              <button className="text-button" onClick={() => navigate('proof')}>
+              <LiveBadge status={live} />
+              <button type="button" className="text-button" onClick={() => navigate('proof')}>
                 All evidence <ArrowRight size={15} />
               </button>
             </div>
           }
         >
           {scans.error ? (
-            <Placeholder
-              title="Scans unavailable"
-              text={scans.error}
-              error
-              retry={refreshAll}
-            />
+            <Placeholder title="Scans unavailable" text={scans.error} error retry={refreshAll} />
           ) : scans.pending ? (
             <Busy />
           ) : rows.length ? (
@@ -664,15 +660,18 @@ function Overview({
         </Panel>
       </div>
       <div className="hint flex items-center gap-2">
-        <BadgeCheck size={17} /> Reports record scan and sync time separately so
-        offline work remains traceable.
+        <BadgeCheck size={17} /> Reports record scan and sync time separately so offline work
+        remains traceable.
       </div>
     </>
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const root = document.getElementById('root');
+if (root) {
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

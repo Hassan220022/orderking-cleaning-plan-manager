@@ -8,7 +8,11 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "playwright test",
-    "preview": "vite preview"
+    "test:unit": "node --import tsx --test test/unit/*.test.ts",
+    "preview": "vite preview",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint ."
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
@@ -20,12 +24,14 @@
     "tailwindcss": "^4.1.11"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@playwright/test": "^1.51.1",
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.4.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.3",
     "vite": "^6.3.4"
   }

@@ -1,19 +1,9 @@
-import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { parseQR, cleanRoom, dayKey } from '../src/domain';
-import {
-  applyQueueChange,
-  pendingStore,
-  syncPending,
-  updateReceipt,
-  type KV,
-} from '../src/queue';
-import {
-  ApiError,
-  isRetryable,
-  resolveRoomIdentity,
-  syncOutcome,
-} from '../src/api';
+import { test } from 'node:test';
+import { ApiError, isRetryable, resolveRoomIdentity, syncOutcome } from '../src/api';
+import { cleanRoom, dayKey, parseQR } from '../src/domain';
+import { applyQueueChange, type KV, pendingStore, syncPending, updateReceipt } from '../src/queue';
+
 function mem(): KV {
   const m = new Map<string, string>();
   return {
@@ -36,8 +26,8 @@ const data = {
 const photo = { data: 'abc', mime: 'image/jpeg' as const };
 test('actual room QR tokens and app links accepted; unrelated strings and sites rejected', () => {
   assert.equal(parseQR(data.qr_token), data.qr_token);
-  assert.equal(parseQR('cleaningplan://room/' + data.qr_token), data.qr_token);
-  assert.equal(parseQR('https://example.com/room/' + data.qr_token), null);
+  assert.equal(parseQR(`cleaningplan://room/${data.qr_token}`), data.qr_token);
+  assert.equal(parseQR(`https://example.com/room/${data.qr_token}`), null);
   assert.equal(parseQR('wrong'), null);
   assert.equal(parseQR(''), null);
 });
@@ -45,9 +35,7 @@ test('pending scans are account-scoped, durable, and idempotently overwritten', 
   const db = mem();
   await pendingStore(db, 'staff-a').save({ input: data, photo });
   assert.deepEqual(await pendingStore(db, 'staff-b').list(), []);
-  assert.deepEqual(await pendingStore(db, 'staff-a').list(), [
-    { input: data, photo },
-  ]);
+  assert.deepEqual(await pendingStore(db, 'staff-a').list(), [{ input: data, photo }]);
   await pendingStore(db, 'staff-a').save({
     input: data,
     photo,
@@ -103,9 +91,7 @@ test('capture sync and optional proof retry do not create a second cleaning', as
     rejected: 0,
     waiting: 1,
   });
-  assert.deepEqual(await store.list(), [
-    { input: data, photo, scanSynced: true },
-  ]);
+  assert.deepEqual(await store.list(), [{ input: data, photo, scanSynced: true }]);
   assert.deepEqual(await syncPending(store, options, await store.list()), {
     synced: 1,
     rejected: 0,
@@ -143,10 +129,10 @@ test('a permanent server rejection is visible and never replayed as a new scan',
   assert.equal(count, 1);
 });
 test('a replay is success and retryable response keeps scan unchanged', () => {
-  assert.deepEqual(
-    syncOutcome({ items: [{ scan_id: id, ok: true, duplicate: true }] }, id),
-    { ok: true, retry: false },
-  );
+  assert.deepEqual(syncOutcome({ items: [{ scan_id: id, ok: true, duplicate: true }] }, id), {
+    ok: true,
+    retry: false,
+  });
   assert.deepEqual(
     syncOutcome(
       {
@@ -177,22 +163,14 @@ test('Cairo dates and server schedule conversion are explicit', () => {
     })?.window_end,
     '2026-12-17T11:00:00Z',
   );
-  assert.equal(
-    cleanRoom({ id, room_id: id, name: 'Room', floor: 2, status: 'done' })
-      ?.floor,
-    '2',
-  );
+  assert.equal(cleanRoom({ id, room_id: id, name: 'Room', floor: 2, status: 'done' })?.floor, '2');
 });
 test('queue reads pass exactly one argument to storage adapters with callback overloads', async () => {
   const db = mem();
   const guarded: KV = {
     ...db,
     getItem: async (...args: [string]) => {
-      assert.equal(
-        args.length,
-        1,
-        'AsyncStorage optional callback must not receive the map index',
-      );
+      assert.equal(args.length, 1, 'AsyncStorage optional callback must not receive the map index');
       return db.getItem(args[0]);
     },
   };
@@ -218,10 +196,11 @@ test('idle and rejected-only snapshots never call transport or list storage', as
     rejected: 0,
     waiting: 0,
   });
-  assert.deepEqual(
-    await syncPending(store, io, [{ input: data, error: 'Not assigned' }]),
-    { synced: 0, rejected: 0, waiting: 0 },
-  );
+  assert.deepEqual(await syncPending(store, io, [{ input: data, error: 'Not assigned' }]), {
+    synced: 0,
+    rejected: 0,
+    waiting: 0,
+  });
 });
 
 test('sync consumes one snapshot; history can retain a known rejected entry across other successes', async () => {
@@ -279,8 +258,7 @@ test('receipt models queue, proof, rejection, verified room and never exposes QR
     'proof-pending',
   );
   assert.equal(
-    updateReceipt(initial, { id, item: { input: data, error: 'Not assigned' } })
-      ?.state,
+    updateReceipt(initial, { id, item: { input: data, error: 'Not assigned' } })?.state,
     'rejected',
   );
   assert.equal(
@@ -294,22 +272,17 @@ test('receipt models queue, proof, rejection, verified room and never exposes QR
   assert.equal(accepted?.state, 'synced');
   assert.deepEqual(accepted?.room, room);
   assert.equal(JSON.stringify(accepted).includes(data.qr_token), false);
-  assert.strictEqual(
-    updateReceipt(initial, { id: 'someone-else', item: null }),
-    initial,
-  );
+  assert.strictEqual(updateReceipt(initial, { id: 'someone-else', item: null }), initial);
 });
 
 test('room identification requires a server-confirmed ID and never infers a match from a QR token', () => {
   assert.equal(resolveRoomIdentity({ room_name: 'North Hall' }), undefined);
-  assert.equal(
-    resolveRoomIdentity({ room_id: 'r-1', qr_token: data.qr_token }),
-    undefined,
-  );
-  assert.deepEqual(
-    resolveRoomIdentity({ room_id: 'r-1', room_name: 'North Hall', floor: 2 }),
-    { id: 'r-1', name: 'North Hall', floor: '2' },
-  );
+  assert.equal(resolveRoomIdentity({ room_id: 'r-1', qr_token: data.qr_token }), undefined);
+  assert.deepEqual(resolveRoomIdentity({ room_id: 'r-1', room_name: 'North Hall', floor: 2 }), {
+    id: 'r-1',
+    name: 'North Hall',
+    floor: '2',
+  });
   const knownRooms = new Map([['r-1', 'North Hall']]);
   assert.deepEqual(
     syncOutcome(

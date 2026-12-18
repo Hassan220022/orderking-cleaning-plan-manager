@@ -6,14 +6,36 @@
     "scheme": "cleaningplan",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "ios": { "supportsTablet": true, "bundleIdentifier": "eg.orderking.cleaningplan", "infoPlist": { "ITSAppUsesNonExemptEncryption": false, "NSCameraUsageDescription": "Scan the QR code at the assigned room.", "NSPhotoLibraryUsageDescription": "Choose a photo as cleaning proof." } },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "eg.orderking.cleaningplan",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Scan the QR code at the assigned room.",
+        "NSPhotoLibraryUsageDescription": "Choose a photo as cleaning proof."
+      }
+    },
     "android": { "package": "eg.orderking.cleaningplan" },
     "web": { "bundler": "metro", "output": "single" },
     "plugins": [
-      ["expo-camera", { "cameraPermission": "Scan the QR code at the assigned room.", "recordAudioAndroid": false, "barcodeScannerEnabled": true }],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan the QR code at the assigned room.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
       "expo-secure-store",
       "expo-notifications",
-      ["expo-image-picker", { "photosPermission": "Choose a photo as cleaning proof.", "cameraPermission": "Take a photo as cleaning proof.", "microphonePermission": false }]
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose a photo as cleaning proof.",
+          "cameraPermission": "Take a photo as cleaning proof.",
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

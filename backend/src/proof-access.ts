@@ -17,21 +17,16 @@ export async function mapProofUrls(
   const paths = [
     ...new Set(
       records.flatMap((record) =>
-        typeof record.photo_url === 'string' && record.photo_url
-          ? [record.photo_url]
-          : [],
+        typeof record.photo_url === 'string' && record.photo_url ? [record.photo_url] : [],
       ),
     ),
   ];
   if (!paths.length) return new Map();
 
-  const signed = await db.storage
-    .from('cleaning-proofs')
-    .createSignedUrls(paths, 300);
+  const signed = await db.storage.from('cleaning-proofs').createSignedUrls(paths, 300);
   const urls = new Map<string, string>();
   for (const item of signed.data ?? []) {
-    if (item.path && item.signedUrl && !item.error)
-      urls.set(item.path, item.signedUrl);
+    if (item.path && item.signedUrl && !item.error) urls.set(item.path, item.signedUrl);
   }
   return urls;
 }

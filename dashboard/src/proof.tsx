@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   Camera,
@@ -10,27 +9,18 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { api, isUnauthorized, download, getProof, list, query } from './api';
+import { useEffect, useState } from 'react';
 import type { Audit, AuditEntry, List, Miss, Room, Scan, Staff } from './api';
+import { api, download, getProof, isUnauthorized, list, query } from './api';
 import { useData } from './hooks';
 import type { PageProps } from './rooms';
-import {
-  Badge,
-  Busy,
-  Field,
-  Intro,
-  Modal,
-  Panel,
-  Placeholder,
-  Spinner,
-} from './ui';
 import { cairoDate, hm, timestamp } from './time';
+import { Badge, Busy, Field, Intro, LiveBadge, Modal, Panel, Placeholder, Spinner } from './ui';
 
 const LIMIT = 15;
 type Filters = { room_id: string; user_id: string; from: string; to: string };
 const defaultFilters: Filters = { room_id: '', user_id: '', from: '', to: '' };
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : 'Something went wrong.';
+const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
 export function OverdueTable({ entries }: { entries: Miss[] }) {
   return (
@@ -46,7 +36,7 @@ export function OverdueTable({ entries }: { entries: Miss[] }) {
         </thead>
         <tbody>
           {entries.map((m, i) => (
-            <tr key={m.schedule_id + '-' + (m.occurrence_date ?? m.date ?? i)}>
+            <tr key={`${m.schedule_id}-${m.occurrence_date ?? m.date ?? i}`}>
               <td>
                 <strong>{m.room_name ?? 'Room'}</strong>
                 <small>{m.occurrence_date ?? m.date ?? ''}</small>
@@ -54,14 +44,12 @@ export function OverdueTable({ entries }: { entries: Miss[] }) {
               <td>{m.staff_name ?? '—'}</td>
               <td>
                 {m.window_start && m.window_end
-                  ? hm(m.window_start) + ' – ' + hm(m.window_end)
+                  ? `${hm(m.window_start)} – ${hm(m.window_end)}`
                   : '—'}
               </td>
               <td>
                 <Badge
-                  label={
-                    m.missed || m.status === 'missed' ? 'Missed' : 'Overdue'
-                  }
+                  label={m.missed || m.status === 'missed' ? 'Missed' : 'Overdue'}
                   tone={m.missed || m.status === 'missed' ? 'danger' : 'warn'}
                 />
               </td>
@@ -72,13 +60,7 @@ export function OverdueTable({ entries }: { entries: Miss[] }) {
     </div>
   );
 }
-export function ProofPage({
-  token,
-  onUnauthorized,
-  notify,
-  live,
-  liveRevision = 0,
-}: PageProps) {
+export function ProofPage({ token, onUnauthorized, notify, live, liveRevision = 0 }: PageProps) {
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [tab, setTab] = useState<'scans' | 'overdue' | 'audit'>('scans');
   const [page, setPage] = useState(1);
@@ -93,21 +75,21 @@ export function ProofPage({
   const rooms = useData<List<Room>>('/rooms', token, refresh, onUnauthorized);
   const staff = useData<List<Staff>>('/staff', token, refresh, onUnauthorized);
   const scans = useData<List<Scan>>(
-    '/scans' + query({ ...filters, page, limit: LIMIT }),
+    `/scans${query({ ...filters, page, limit: LIMIT })}`,
     token,
     evidenceRevision,
     onUnauthorized,
     tab === 'scans' && !dateError,
   );
   const overdue = useData<List<Miss>>(
-    '/reports/overdue' + query(filters),
+    `/reports/overdue${query(filters)}`,
     token,
     evidenceRevision,
     onUnauthorized,
     tab === 'overdue' && !dateError,
   );
   const events = useData<List<AuditEntry>>(
-    '/audit' + query({ ...filters, page, limit: LIMIT }),
+    `/audit${query({ ...filters, page, limit: LIMIT })}`,
     token,
     evidenceRevision,
     onUnauthorized,
@@ -120,14 +102,12 @@ export function ProofPage({
   const rows = scans.data ? list(scans.data) : [];
   const selected = rows.find((scan) => scan.id === selectedId);
   useEffect(() => {
-    if (selectedId && scans.data && !scans.pending && !selected)
-      setSelectedId(undefined);
+    if (selectedId && scans.data && !scans.pending && !selected) setSelectedId(undefined);
   }, [scans.data, scans.pending, selected, selectedId]);
   const misses = overdue.data ? list(overdue.data) : [];
   const auditRows = events.data ? list(events.data) : [];
   const state = tab === 'scans' ? scans : tab === 'overdue' ? overdue : events;
-  const total =
-    state.data && !Array.isArray(state.data) ? state.data.total : undefined;
+  const total = state.data && !Array.isArray(state.data) ? state.data.total : undefined;
   const count = tab === 'scans' ? rows.length : auditRows.length;
   const change = (key: keyof Filters, value: string) => {
     setPage(1);
@@ -140,9 +120,7 @@ export function ProofPage({
       const check = await api<Audit>('/audit/verify', token);
       setAudit(check);
       notify(
-        check.valid
-          ? 'Audit chain verified.'
-          : 'Audit chain verification found a discrepancy.',
+        check.valid ? 'Audit chain verified.' : 'Audit chain verification found a discrepancy.',
         !check.valid,
       );
     } catch (e) {
@@ -164,11 +142,8 @@ export function ProofPage({
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '') || 'room';
-      download(
-        blob,
-        'cleaning-proof-' + name + '-' + cairoDate() + '.' + format,
-      );
-      notify(format.toUpperCase() + ' proof downloaded.');
+      download(blob, `cleaning-proof-${name}-${cairoDate()}.${format}`);
+      notify(`${format.toUpperCase()} proof downloaded.`);
     } catch (e) {
       if (isUnauthorized(e)) onUnauthorized();
       else notify(message(e), true);
@@ -184,37 +159,28 @@ export function ProofPage({
         text="Trace completed cleanings, review missed windows, and export room-level evidence."
         actions={
           <>
-            <button className="button secondary" onClick={refetch}>
+            <button type="button" className="button secondary" onClick={refetch}>
               <RefreshCw size={16} /> Refresh
             </button>
             <button
+              type="button"
               className="button primary"
               onClick={() => void verify()}
               disabled={checking}
             >
-              {checking ? <Spinner /> : <ShieldCheck size={18} />} Verify audit
-              chain
+              {checking ? <Spinner /> : <ShieldCheck size={18} />} Verify audit chain
             </button>
           </>
         }
       />
       {audit && (
-        <div
-          className={'audit-banner ' + (audit.valid ? 'verified' : 'invalid')}
-          role="status"
-        >
+        <div className={`audit-banner ${audit.valid ? 'verified' : 'invalid'}`} role="status">
           <Fingerprint size={21} />
           <div>
-            <strong>
-              {audit.valid ? 'Audit chain verified' : 'Audit chain mismatch'}
-            </strong>
+            <strong>{audit.valid ? 'Audit chain verified' : 'Audit chain mismatch'}</strong>
             <p>
-              {(audit.checked ?? audit.count ?? 0).toLocaleString()} entries
-              checked
-              {audit.first_invalid_id
-                ? ' · First invalid entry ' + audit.first_invalid_id
-                : ''}
-              .
+              {(audit.checked ?? audit.count ?? 0).toLocaleString()} entries checked
+              {audit.first_invalid_id ? ` · First invalid entry ${audit.first_invalid_id}` : ''}.
             </p>
           </div>
         </div>
@@ -224,43 +190,24 @@ export function ProofPage({
         caption="Exports use the selected room, staff, and inclusive dates in Africa/Cairo."
         action={
           <div className="flex flex-wrap items-center gap-2">
-            {live && live !== 'disabled' && (
-              <Badge
-                label={
-                  live === 'live'
-                    ? 'Live'
-                    : live === 'connecting'
-                      ? 'Connecting'
-                      : 'Manual refresh'
-                }
-                tone={live === 'live' ? 'good' : 'quiet'}
-              />
-            )}
+            <LiveBadge status={live} />
             <button
+              type="button"
               className="button secondary small"
               data-testid="proof-csv"
               disabled={!filters.room_id || !!exporting || !!dateError}
               onClick={() => void exportFile('csv')}
             >
-              {exporting === 'csv' ? (
-                <Spinner />
-              ) : (
-                <ArrowDownToLine size={15} />
-              )}{' '}
-              CSV
+              {exporting === 'csv' ? <Spinner /> : <ArrowDownToLine size={15} />} CSV
             </button>
             <button
+              type="button"
               className="button secondary small"
               data-testid="proof-pdf"
               disabled={!filters.room_id || !!exporting || !!dateError}
               onClick={() => void exportFile('pdf')}
             >
-              {exporting === 'pdf' ? (
-                <Spinner />
-              ) : (
-                <ArrowDownToLine size={15} />
-              )}{' '}
-              PDF
+              {exporting === 'pdf' ? <Spinner /> : <ArrowDownToLine size={15} />} PDF
             </button>
           </div>
         }
@@ -302,30 +249,21 @@ export function ProofPage({
             />
           </Field>
           <Field label="Through">
-            <input
-              type="date"
-              value={filters.to}
-              onChange={(e) => change('to', e.target.value)}
-            />
+            <input type="date" value={filters.to} onChange={(e) => change('to', e.target.value)} />
           </Field>
         </div>
         {(rooms.error || staff.error) && (
           <p role="alert" className="filter-note error-color">
             Some filter options could not load.{' '}
-            <button className="text-button" onClick={refetch}>
+            <button type="button" className="text-button" onClick={refetch}>
               Retry
             </button>
           </p>
         )}
         {!filters.room_id && (
-          <p className="filter-note muted">
-            Choose a room to enable PDF and CSV exports.
-          </p>
+          <p className="filter-note muted">Choose a room to enable PDF and CSV exports.</p>
         )}
-        <div
-          className="tabs flex flex-wrap gap-1"
-          aria-label="Proof trail views"
-        >
+        <div className="tabs flex flex-wrap gap-1" role="tablist" aria-label="Proof trail views">
           {(
             [
               ['scans', 'Confirmed scans'],
@@ -334,9 +272,11 @@ export function ProofPage({
             ] as const
           ).map(([key, label]) => (
             <button
+              type="button"
               key={key}
+              role="tab"
               className={tab === key ? 'selected' : ''}
-              aria-pressed={tab === key}
+              aria-selected={tab === key}
               onClick={() => {
                 setTab(key);
                 setSelectedId(undefined);
@@ -354,12 +294,7 @@ export function ProofPage({
             error
           />
         ) : state.error ? (
-          <Placeholder
-            title="Evidence unavailable"
-            text={state.error}
-            error
-            retry={refetch}
-          />
+          <Placeholder title="Evidence unavailable" text={state.error} error retry={refetch} />
         ) : state.pending || !state.data ? (
           <Busy />
         ) : tab === 'scans' ? (
@@ -379,28 +314,21 @@ export function ProofPage({
                   {rows.map((s) => (
                     <tr key={s.id} data-testid="proof-row">
                       <td>
-                        <strong>
-                          {s.room_name ?? roomName(s.room_id) ?? 'Room'}
-                        </strong>
+                        <strong>{s.room_name ?? roomName(s.room_id) ?? 'Room'}</strong>
                         <small className="mono">{s.id.slice(0, 8)}</small>
-                        {s.is_late && (
-                          <Badge label="Completed late" tone="warn" />
-                        )}
+                        {s.is_late && <Badge label="Completed late" tone="warn" />}
                       </td>
                       <td>{s.staff_name ?? staffName(s.user_id) ?? '—'}</td>
                       <td>{timestamp(s.scanned_at)}</td>
                       <td>{timestamp(s.synced_at)}</td>
                       <td>
                         <button
+                          type="button"
                           className="button secondary small"
                           onClick={() => setSelectedId(s.id)}
                         >
-                          {s.photo_signed_url ? (
-                            <Camera size={15} />
-                          ) : (
-                            <Check size={15} />
-                          )}{' '}
-                          View proof
+                          {s.photo_signed_url ? <Camera size={15} /> : <Check size={15} />} View
+                          proof
                         </button>
                       </td>
                     </tr>
@@ -443,12 +371,7 @@ export function ProofPage({
                       <small className="mono">{a.scan_id?.slice(0, 8)}</small>
                     </td>
                     <td>{a.room_name ?? '—'}</td>
-                    <td>
-                      {a.actor_name ??
-                        a.staff_name ??
-                        staffName(a.actor_id) ??
-                        '—'}
-                    </td>
+                    <td>{a.actor_name ?? a.staff_name ?? staffName(a.actor_id) ?? '—'}</td>
                     <td>{timestamp(a.created_at)}</td>
                     <td>
                       <code title={a.hash}>{a.hash?.slice(0, 12)}…</code>
@@ -466,28 +389,31 @@ export function ProofPage({
         )}
         {tab !== 'overdue' && state.data && !dateError && (
           <div className="pagination flex items-center justify-between gap-3">
-            <span>
-              {total === undefined
-                ? 'Page ' + page
-                : total + ' records · Page ' + page}
-            </span>
+            <span>{total === undefined ? `Page ${page}` : `${total} records · Page ${page}`}</span>
             <div className="flex gap-1">
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Previous page"
                 disabled={page === 1 || state.pending}
-                onClick={() => { setSelectedId(undefined); setPage((p) => p - 1); }}
+                onClick={() => {
+                  setSelectedId(undefined);
+                  setPage((p) => p - 1);
+                }}
               >
                 <ChevronLeft size={18} />
               </button>
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Next page"
                 disabled={
-                  state.pending ||
-                  (total === undefined ? count < LIMIT : page * LIMIT >= total)
+                  state.pending || (total === undefined ? count < LIMIT : page * LIMIT >= total)
                 }
-                onClick={() => { setSelectedId(undefined); setPage((p) => p + 1); }}
+                onClick={() => {
+                  setSelectedId(undefined);
+                  setPage((p) => p + 1);
+                }}
               >
                 <ChevronRight size={18} />
               </button>
@@ -503,33 +429,25 @@ export function ProofPage({
         >
           <div className="evidence-detail">
             <p>
-              <Clock size={15} /> Scanned {timestamp(selected.scanned_at)} ·
-              Synced {timestamp(selected.synced_at)}
+              <Clock size={15} /> Scanned {timestamp(selected.scanned_at)} · Synced{' '}
+              {timestamp(selected.synced_at)}
             </p>
             <p>
               <strong>Scan ID:</strong> <code>{selected.id}</code>
             </p>
-            {selected.checklist &&
-              Object.keys(selected.checklist).length > 0 && (
-                <div className="checklist">
-                  <h3>Recorded checklist</h3>
-                  {Object.entries(selected.checklist).map(([key, value]) => (
-                    <p key={key}>
-                      {value === true ? (
-                        <Check size={15} />
-                      ) : (
-                        <span aria-hidden="true">○</span>
-                      )}{' '}
-                      {key.replaceAll('_', ' ')}
-                      {typeof value === 'string' || typeof value === 'number'
-                        ? ' · ' + value
-                        : ''}
-                    </p>
-                  ))}
-                </div>
-              )}
-            {selected.photo_signed_url &&
-            /^https?:\/\//.test(selected.photo_signed_url) ? (
+            {selected.checklist && Object.keys(selected.checklist).length > 0 && (
+              <div className="checklist">
+                <h3>Recorded checklist</h3>
+                {Object.entries(selected.checklist).map(([key, value]) => (
+                  <p key={key}>
+                    {value === true ? <Check size={15} /> : <span aria-hidden="true">○</span>}{' '}
+                    {key.replaceAll('_', ' ')}
+                    {typeof value === 'string' || typeof value === 'number' ? ` · ${value}` : ''}
+                  </p>
+                ))}
+              </div>
+            )}
+            {selected.photo_signed_url && /^https?:\/\//.test(selected.photo_signed_url) ? (
               <img
                 className="proof-photo"
                 alt="Private cleaning proof uploaded by staff"

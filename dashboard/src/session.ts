@@ -1,19 +1,24 @@
+import type { AuthResponse, Staff } from './api';
 import { ApiError } from './api';
-import type { Staff } from './api';
 
 export const SESSION_KEY = 'cleaning-plan-admin-session';
-export type StoredSession = { token: string; expires: number };
+export type StoredSession = { token: string; expires: number; refresh?: string };
 export type Session = StoredSession & { user: Staff };
+
+function validRefreshToken(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 4096;
+}
 
 export function isStoredSession(value: unknown): value is StoredSession {
   if (!value || typeof value !== 'object') return false;
-  const { token, expires } = value as Partial<StoredSession>;
+  const { token, expires, refresh } = value as Partial<StoredSession>;
   return (
     typeof token === 'string' &&
     token.trim().length > 0 &&
     token.length <= 16_384 &&
     Number.isSafeInteger(expires) &&
-    (expires ?? 0) > Date.now() / 1000
+    (expires ?? 0) > Date.now() / 1000 &&
+    (refresh === undefined || validRefreshToken(refresh))
   );
 }
 
@@ -22,8 +27,13 @@ export function readSession(): StoredSession | undefined {
     const raw = sessionStorage.getItem(SESSION_KEY);
     if (raw === null) return;
     const value: unknown = JSON.parse(raw);
-    if (isStoredSession(value))
-      return { token: value.token, expires: value.expires };
+    if (isStoredSession(value)) {
+      return {
+        token: value.token,
+        expires: value.expires,
+        ...(validRefreshToken(value.refresh) ? { refresh: value.refresh } : {}),
+      };
+    }
   } catch {
     // Storage can be unavailable in a restricted browsing context.
   }
@@ -31,26 +41,46 @@ export function readSession(): StoredSession | undefined {
 
 export function saveSession(session?: StoredSession) {
   try {
-    if (!session) sessionStorage.removeItem(SESSION_KEY);
-    else
-      sessionStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({ token: session.token, expires: session.expires }),
-      );
+    if (!session) {
+      sessionStorage.removeItem(SESSION_KEY);
+      return;
+    }
+    sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        token: session.token,
+        expires: session.expires,
+        ...(validRefreshToken(session.refresh) ? { refresh: session.refresh } : {}),
+      }),
+    );
   } catch {
     // Use the current in-memory session when storage is unavailable.
   }
 }
 
+export function storedFromAuth(data: AuthResponse): StoredSession {
+  const stored = {
+    token: data.access_token,
+    expires: data.expires_at,
+    ...(validRefreshToken(data.refresh_token) ? { refresh: data.refresh_token } : {}),
+  };
+  if (!isStoredSession(stored)) {
+    throw new Error('Sign-in did not return a valid, unexpired session.');
+  }
+  return { token: stored.token, expires: stored.expires, refresh: stored.refresh };
+}
+
 export function requireAdmin(value: unknown): Staff {
-  if (!value || typeof value !== 'object')
+  if (!value || typeof value !== 'object') {
     throw new ApiError(403, 'Could not verify administrator access.');
+  }
   const profile = value as Partial<Staff>;
-  if (profile.role !== 'admin')
+  if (profile.role !== 'admin') {
     throw new ApiError(
       403,
       'This console is for administrators. Cleaning staff should use the mobile app.',
     );
+  }
   if (
     typeof profile.id !== 'string' ||
     !profile.id.trim() ||

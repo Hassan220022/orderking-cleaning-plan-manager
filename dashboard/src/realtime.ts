@@ -5,7 +5,19 @@ export type ScanRefresh = 'insert' | 'update' | 'reconnected';
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim();
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
-const subscription = { schema: 'public', table: 'scans' } as const;
+
+/** Invalidations keep the dashboard current without trusting any row payload. */
+const watched = [
+  { schema: 'public', table: 'scans', events: ['INSERT', 'UPDATE'] as const },
+  { schema: 'public', table: 'rooms', events: ['*'] as const },
+  { schema: 'public', table: 'cleaning_schedules', events: ['*'] as const },
+];
+const POLL_INTERVAL_MS = 20_000;
+
+function channelName() {
+  const random = globalThis.crypto?.randomUUID?.();
+  return `cleaning-admin-${random ?? Math.random().toString(36).slice(2)}`;
+}
 
 export function useLiveScans(
   token: string | undefined,
@@ -19,21 +31,22 @@ export function useLiveScans(
   useEffect(() => {
     if (!url || !key || !token) return;
     const config = { url, key, token };
+    const name = channelName();
     let closed = false;
     let generation = 0;
     let unsubscribe: (() => Promise<unknown>) | undefined;
     let refreshTimer: number | undefined;
     let retry: number | undefined;
+    let poll: number | undefined;
     let attempts = 0;
     let gap = false;
     let pending: ScanRefresh | undefined;
 
-    function show(status: LiveStatus) {
-      if (!closed) setConnection({ token: config.token, status });
+    function show(next: LiveStatus) {
+      if (!closed) setConnection({ token: config.token, status: next });
     }
 
     function invalidate(reason: ScanRefresh) {
-      // Invalidate the authorized REST view; never read or display row payloads.
       if (pending !== 'insert') pending = reason;
       if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
@@ -42,6 +55,22 @@ export function useLiveScans(
         pending = undefined;
         if (!closed && next) onRefresh(next);
       }, 250);
+    }
+
+    function stopPolling() {
+      if (poll !== undefined) window.clearInterval(poll);
+      poll = undefined;
+    }
+
+    // While Realtime is connected it is the only refresh trigger. When it is
+    // not, fall back to visible-tab polling and refresh on tab return.
+    function startPolling() {
+      if (poll !== undefined || closed) return;
+      poll = window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          invalidate('reconnected');
+        }
+      }, POLL_INTERVAL_MS);
     }
 
     function cancelRetry() {
@@ -61,6 +90,7 @@ export function useLiveScans(
     function unavailable() {
       gap = true;
       show('unavailable');
+      startPolling();
       scheduleRetry();
     }
 
@@ -88,30 +118,32 @@ export function useLiveScans(
         if (!active()) return;
 
         let joined = false;
-        const channel = client
-          .channel('cleaning-admin-scan-refresh')
-          .on('postgres_changes', { ...subscription, event: 'INSERT' }, () => {
-            if (active() && joined && navigator.onLine) invalidate('insert');
-          })
-          .on('postgres_changes', { ...subscription, event: 'UPDATE' }, () => {
-            if (active() && joined && navigator.onLine) invalidate('update');
-          });
+        let channel = client.channel(name);
+        for (const source of watched) {
+          for (const event of source.events) {
+            channel = channel.on('postgres_changes', { ...source, event }, () => {
+              if (!active() || !joined || !navigator.onLine) return;
+              invalidate(event === 'INSERT' && source.table === 'scans' ? 'insert' : 'update');
+            });
+          }
+        }
         unsubscribe = async () => {
-          // This client belongs only to this subscription. Close the socket so
-          // a rejected/timed-out channel cannot continue trying after replacement.
+          // Each mount owns its own socket, so a retired channel can never
+          // race a remount or a StrictMode cleanup.
           await client.realtime.disconnect().catch(() => undefined);
           void client.removeChannel(channel).catch(() => undefined);
         };
-        channel.subscribe((status) => {
+        channel.subscribe((next) => {
           if (!active()) return;
-          if (status === 'SUBSCRIBED' && navigator.onLine) {
+          if (next === 'SUBSCRIBED' && navigator.onLine) {
             joined = true;
             cancelRetry();
+            stopPolling();
             attempts = 0;
             show('live');
             if (gap) invalidate('reconnected');
             gap = false;
-          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          } else if (next === 'CHANNEL_ERROR' || next === 'TIMED_OUT' || next === 'CLOSED') {
             joined = false;
             unavailable();
           }
@@ -129,16 +161,24 @@ export function useLiveScans(
       cancelRetry();
       void connect(true);
     };
+    const becameVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        invalidate('reconnected');
+      }
+    };
     window.addEventListener('offline', becameOffline);
     window.addEventListener('online', becameOnline);
+    document.addEventListener('visibilitychange', becameVisible);
     if (navigator.onLine) void connect();
     else unavailable();
 
     return () => {
       closed = true;
       cancelRetry();
+      stopPolling();
       window.removeEventListener('offline', becameOffline);
       window.removeEventListener('online', becameOnline);
+      document.removeEventListener('visibilitychange', becameVisible);
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       void unsubscribe?.();
     };

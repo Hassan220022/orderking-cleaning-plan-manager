@@ -1,5 +1,5 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { Buffer } from 'node:buffer';
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 
 export const zone = 'Africa/Cairo';
 const dayFormat = new Intl.DateTimeFormat('en-CA', {
@@ -32,20 +32,16 @@ export function cairoToday(date = new Date()) {
   return dayFormat.format(date);
 }
 export function plusDay(day: string, delta: number) {
-  const value = new Date(day + 'T12:00:00Z');
+  const value = new Date(`${day}T12:00:00Z`);
   value.setUTCDate(value.getUTCDate() + delta);
   return value.toISOString().slice(0, 10);
 }
 export function cairoBoundary(day: string) {
-  const target = Date.parse(day + 'T00:00:00Z');
+  const target = Date.parse(`${day}T00:00:00Z`);
   let ms = target;
   for (let i = 0; i < 3; i++) {
-    const p = Object.fromEntries(
-      isoClock.formatToParts(ms).map((a) => [a.type, a.value]),
-    );
-    const actual = Date.parse(
-      `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`,
-    );
+    const p = Object.fromEntries(isoClock.formatToParts(ms).map((a) => [a.type, a.value]));
+    const actual = Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`);
     const correction = target - actual;
     if (!correction) break;
     ms += correction;
@@ -74,8 +70,8 @@ export function period(from?: string, to?: string): [string, string] {
 }
 function csvCell(value: unknown) {
   let str = value == null ? '' : String(value);
-  if (/^\s*[=+\-@\t\r]/u.test(str)) str = "'" + str;
-  return '"' + str.replaceAll('"', '""') + '"';
+  if (/^\s*[=+\-@\t\r]/u.test(str)) str = `'${str}`;
+  return `"${str.replaceAll('"', '""')}"`;
 }
 export type ProofRow = {
   id: string;
@@ -112,32 +108,25 @@ export function proofCsv(rows: ProofRow[]) {
     'Checklist',
     'Photo on file',
   ];
-  return (
-    [
-      headings,
-      ...rows.map((r) => [
-        r.id,
-        r.room_name,
-        r.staff_name,
-        proofInstant(r.scanned_at)?.toISOString() ?? '',
-        proofInstant(r.synced_at)?.toISOString() ?? '',
-        JSON.stringify(r.checklist),
-        r.has_photo ? 'Yes' : 'No',
-      ]),
-    ]
-      .map((row) => row.map(csvCell).join(','))
-      .join('\r\n') + '\r\n'
-  );
+  return `${[
+    headings,
+    ...rows.map((r) => [
+      r.id,
+      r.room_name,
+      r.staff_name,
+      proofInstant(r.scanned_at)?.toISOString() ?? '',
+      proofInstant(r.synced_at)?.toISOString() ?? '',
+      JSON.stringify(r.checklist),
+      r.has_photo ? 'Yes' : 'No',
+    ]),
+  ]
+    .map((row) => row.map(csvCell).join(','))
+    .join('\r\n')}\r\n`;
 }
 function standardText(s: string) {
   return s.normalize('NFKD').replace(/[^\x20-\x7e]/g, '?');
 }
-export async function proofPdf(
-  rows: ProofRow[],
-  label: string,
-  from: string,
-  to: string,
-) {
+export async function proofPdf(rows: ProofRow[], label: string, from: string, to: string) {
   const doc = await PDFDocument.create();
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -204,10 +193,13 @@ export async function proofPdf(
     y -= 14;
   }
   for (const [index, item] of doc.getPages().entries()) {
-    item.drawText(
-      `Private proof export  /  Page ${index + 1} of ${doc.getPageCount()}`,
-      { x: 47, y: 33, size: 8, font: regular, color: soft },
-    );
+    item.drawText(`Private proof export  /  Page ${index + 1} of ${doc.getPageCount()}`, {
+      x: 47,
+      y: 33,
+      size: 8,
+      font: regular,
+      color: soft,
+    });
   }
   doc.setTitle('OrderKing Cleaning Proof Report');
   return Buffer.from(await doc.save());

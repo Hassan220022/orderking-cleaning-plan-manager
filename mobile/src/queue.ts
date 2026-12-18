@@ -1,10 +1,4 @@
-import type {
-  Pending,
-  Photo,
-  Receipt,
-  RoomIdentity,
-  ScanInput,
-} from './domain';
+import type { Pending, Photo, Receipt, RoomIdentity, ScanInput } from './domain';
 
 export interface KV {
   getItem(key: string): Promise<string | null>;
@@ -12,16 +6,13 @@ export interface KV {
   removeItem(key: string): Promise<void>;
   getAllKeys(): Promise<readonly string[]>;
 }
-const prefix = (user: string) =>
-  `cleanplan:v1:queue:${encodeURIComponent(user)}:`;
+const prefix = (user: string) => `cleanplan:v1:queue:${encodeURIComponent(user)}:`;
 
 export function pendingStore(kv: KV, user: string) {
   const key = (id: string) => prefix(user) + id;
   return {
     async list(): Promise<Pending[]> {
-      const keys = (await kv.getAllKeys()).filter((k) =>
-        k.startsWith(prefix(user)),
-      );
+      const keys = (await kv.getAllKeys()).filter((k) => k.startsWith(prefix(user)));
       const items = await Promise.all(keys.map((key) => kv.getItem(key)));
       return items
         .flatMap((item) => {
@@ -70,9 +61,7 @@ export function applyQueueChange(
 ): Pending[] {
   const updated = current.filter((record) => record.input.scan_id !== id);
   if (item) updated.push(item);
-  return updated.sort((a, b) =>
-    a.input.scanned_at.localeCompare(b.input.scanned_at),
-  );
+  return updated.sort((a, b) => a.input.scanned_at.localeCompare(b.input.scanned_at));
 }
 
 export function updateReceipt(
@@ -94,11 +83,7 @@ export function updateReceipt(
 }
 
 /** Operates on the already-loaded session snapshot. All mutations go to storage before observers. */
-export async function syncPending(
-  store: QueueStorage,
-  io: SyncIO,
-  snapshot: readonly Pending[],
-) {
+export async function syncPending(store: QueueStorage, io: SyncIO, snapshot: readonly Pending[]) {
   const result = { synced: 0, rejected: 0, waiting: 0 };
   const items = snapshot.filter((i) => !i.error);
   const scans = items.filter((i) => !i.scanSynced);

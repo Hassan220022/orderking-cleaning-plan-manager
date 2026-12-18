@@ -1,6 +1,6 @@
 # Cleaning Plan Manager acceptance gates
 
-Use a dedicated Cleaning Plan Manager test environment and synthetic fixtures. For observed results, see [Verification results](VERIFICATION.md).
+Use a dedicated Cleaning Plan Manager test environment and the seeded demo fixtures. For observed results, see [Verification results](VERIFICATION.md).
 
 ## Evidence ladder
 
@@ -17,7 +17,7 @@ Use a dedicated Cleaning Plan Manager test environment and synthetic fixtures. F
 | Offline | Load app while signed in and online; actually disable network; scan assigned-room QR; close and reopen app while still offline | Same client UUID and capture timestamp survive app restart; pending badge persists; no confirmed status yet |
 | Replay | Re-enable network; wait for automatic sync; retry identical client ID using the same user | Exactly one canonical scan, with original capture time and distinct sync time; original queue item cleared only after acknowledgement |
 | Mixed batch | Sync a valid item and rejected item in one request | Valid item acknowledged; rejected item has a clear retained failure state; a lost response can be retried safely |
-| Proof photo | Add a synthetic JPEG, confirm upload before/after reconnect, open as permitted reviewer | Private object storage; signed URL only, opens for reviewer before expiry; HTTP response and proof trail refer to the same scan |
+| Proof photo | Add a demo JPEG, confirm upload before/after reconnect, open as permitted reviewer | Private object storage; signed URL only, opens for reviewer before expiry; HTTP response and proof trail refer to the same scan |
 | Admin access | Employee attempts to open admin screen and use admin list/report routes; admin logs in via the dashboard | Employee action is denied, administrative UI remains inaccessible, admin sees authorized state |
 | Rooms and schedules | Create/update room, print QR, manage schedule and assignment, rotate QR, deactivate schedule | QR renders as printable image; rotation invalidates previous code; assignment status updates without affecting unrelated rooms |
 | Proof trail | Filter by room/staff/period; find the queued scan by ID; inspect audit chain; export PDF and CSV | Same ID is visible once; downloads are nonempty, valid PDF/CSV, scoped to the chosen room/period; audit verification reports intact |
@@ -27,4 +27,4 @@ Use a dedicated Cleaning Plan Manager test environment and synthetic fixtures. F
 
 ## Recording evidence log
 
-Record run time, project target, synthetic seed revision, build or commit hash, device/runtime, status, and link for each check. Mask bearer tokens, account passwords, room QR tokens outside the synthetic scene, and transient signed photo URLs. Keep voiceovers truthful to the demonstrated runtime.
+Record run time, project target, seed revision, build or commit hash, device/runtime, status, and link for each check. Mask bearer tokens, account passwords, room QR tokens outside the demo scene, and transient signed photo URLs. Keep voiceovers truthful to the demonstrated runtime.
