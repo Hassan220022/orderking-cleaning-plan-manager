@@ -6,7 +6,7 @@
     "scheme": "cleaningplan",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "ios": { "supportsTablet": true, "bundleIdentifier": "eg.orderking.cleaningplan", "infoPlist": { "ITSAppUsesNonExemptEncryption": false } },
+    "ios": { "supportsTablet": true, "bundleIdentifier": "eg.orderking.cleaningplan", "infoPlist": { "ITSAppUsesNonExemptEncryption": false, "NSCameraUsageDescription": "Scan the QR code at the assigned room.", "NSPhotoLibraryUsageDescription": "Choose a photo as cleaning proof." } },
     "android": { "package": "eg.orderking.cleaningplan" },
     "web": { "bundler": "metro", "output": "single" },
     "plugins": [

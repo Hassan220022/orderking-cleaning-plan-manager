@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-*/
 .expo/
+.pi/
 .env
 .env.*
 !.env.example
@@ -11,3 +12,4 @@ playwright-report/
 test-results/
 .DS_Store
 seed.rendered.sql
+

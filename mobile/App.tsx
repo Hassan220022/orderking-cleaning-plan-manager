@@ -527,7 +527,16 @@ function Workspace({
           key={tab}
           keyboardShouldPersistTaps="handled"
           style={{ flex: 1 }}
-          contentContainerStyle={[layout.page, { paddingTop: 14 }]}
+          // The iOS tab view lets content run under the floating tab bar, so
+          // the scrollable area keeps room for it at the end of the list.
+          contentContainerStyle={[
+            layout.page,
+            {
+              paddingTop: 14,
+              paddingBottom:
+                Platform.OS === 'ios' ? 100 : layout.page.paddingBottom,
+            },
+          ]}
           refreshControl={
             tab === 'rooms' || tab === 'history' ? (
               <RefreshControl

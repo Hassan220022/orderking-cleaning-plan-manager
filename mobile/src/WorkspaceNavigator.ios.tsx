@@ -1,7 +1,13 @@
-import { Host, RNHostView, TabView } from '@expo/ui/swift-ui';
+import {
+  Group,
+  Host,
+  RNHostView,
+  TabView,
+} from '@expo/ui/swift-ui';
 import {
   background,
   frame,
+  ignoreSafeArea,
   tabViewStyle,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
@@ -29,12 +35,13 @@ export function WorkspaceNavigator({
     <Host
       style={{ flex: 1, backgroundColor: palette.background }}
       colorScheme={dark ? 'dark' : 'light'}
+      ignoreSafeArea="container"
     >
       <TabView
         modifiers={[
           ...tabStyle,
-          // Paint behind the tab bar and home indicator without changing layout insets.
-          background(palette.background, { ignoresSafeAreaEdges: 'bottom' }),
+          // Paint the whole tab scene, including behind the tab bar and home indicator.
+          background(palette.background, { ignoresSafeAreaEdges: 'all' }),
           tint(palette.brand),
         ]}
         selection={selected}
@@ -44,11 +51,16 @@ export function WorkspaceNavigator({
       >
         {workspaceTabs.map(({ id, label, symbol }) => (
           <TabView.Tab key={id} value={id} label={label} systemImage={symbol}>
-            <RNHostView>
-              <View collapsable={false} style={{ flex: 1 }}>
-                {selected === id ? children : null}
-              </View>
-            </RNHostView>
+            <Group modifiers={[ignoreSafeArea({ regions: 'container', edges: 'bottom' })]}>
+              <RNHostView>
+                <View
+                  collapsable={false}
+                  style={{ flex: 1, backgroundColor: palette.background }}
+                >
+                  {selected === id ? children : null}
+                </View>
+              </RNHostView>
+            </Group>
           </TabView.Tab>
         ))}
       </TabView>
